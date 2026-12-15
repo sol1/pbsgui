@@ -129,11 +129,20 @@ async fn protect(State(app): State<App>, request: Request, next: Next) -> Respon
     let expected_host = &url[url::Position::BeforeHost..url::Position::AfterPort];
     let path = request.uri().path();
     let headers = request.headers();
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    // HTTP/2 carries :authority in the URI instead of a Host header. Validate
+    // both when supplied, so conflicting HTTP/1 absolute-form hosts also fail.
+    let host_header = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let host = request
+        .uri()
+        .authority()
+        .map(|a| a.as_str())
+        .or(host_header);
     let origin = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok());
     let safe =
         request.method() == axum::http::Method::GET || request.method() == axum::http::Method::HEAD;
-    let mut response = if host != Some(expected_host) {
+    let mut response = if host != Some(expected_host)
+        || host_header.is_some_and(|h| h != expected_host)
+    {
         error(StatusCode::FORBIDDEN, "use the configured public URL")
     } else if origin.is_some_and(|o| o != app.config.public_url)
         || (!safe

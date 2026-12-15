@@ -118,6 +118,50 @@ async fn authentication_origin_host_and_logout_protect_privileged_api() {
 }
 
 #[tokio::test]
+async fn http2_authority_is_validated_without_requiring_an_http1_host_header() {
+    let (config, key) = configuration();
+    let app = router(config);
+    let h2 = |authority: &str, host: Option<&str>| {
+        let mut request = Request::builder()
+            .version(axum::http::Version::HTTP_2)
+            .method("POST")
+            .uri(format!("http://{authority}/api/session"))
+            .header("origin", "http://127.0.0.1:8079")
+            .header("x-pbsgui-client", "web")
+            .header("content-type", "application/json");
+        if let Some(host) = host {
+            request = request.header("host", host);
+        }
+        request
+            .body(Body::from(json!({"key":key}).to_string()))
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone()
+            .oneshot(h2("127.0.0.1:8079", None))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(h2("attacker.example", None))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.oneshot(h2("127.0.0.1:8079", Some("attacker.example")))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
 async fn invalid_passwords_are_rate_limited_and_request_schema_is_validated() {
     let (config, key) = configuration();
     let app = router(config);
