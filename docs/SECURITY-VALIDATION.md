@@ -16,6 +16,10 @@ native TLS removed those matches. Windows SQL connections use Schannel; Linux
 builds require OpenSSL development libraries. The PBS/web/relay rustls provider
 uses AWS-LC, with supported post-quantum key exchange and classical fallback.
 
+The desktop locks a compatible Tauri runtime/build/code-generation cohort. Newer
+macros generated API calls absent from the selected runtime, so these packages
+must be upgraded together. Patched transitive dependencies remain in the lockfile.
+
 The source/workflow review also changed:
 
 - Release tag and signing data are passed as environment data rather than inserted
@@ -51,7 +55,7 @@ The local remediation scans on 2026-12-15 used:
 
 | Check | Tool | Result |
 | --- | --- | --- |
-| Rust dependencies, full workspace | Cargo Audit 0.23.0 / current RustSec database | 0 vulnerability matches; 5 advisory warnings below |
+| Rust dependencies, full workspace | Cargo Audit 0.23.0 / current RustSec database | 0 vulnerability matches; 10 advisory warnings below |
 | Locked Tauri build tooling | npm audit | 0 reported vulnerabilities |
 | Application source | Semgrep CE 1.189.0; `p/default`, `p/security-audit`, `p/rust` | 0 warning/error findings; 56 informational review observations |
 | GitHub Actions | zizmor 1.33.1, offline audits | 0 medium/high findings; one informational suggestion to use `gh release` |
@@ -79,6 +83,11 @@ ignored or represented as a fully clean dependency audit.
 | RUSTSEC-2026-0543 | chrono 0.4.46 | Unmaintained; replacing scheduling/date APIs needs a separate migration |
 | RUSTSEC-2024-0370 | proc-macro-error 1.0.4 | Unmaintained transitive build dependency |
 | RUSTSEC-2025-0134 | rustls-pemfile 2.2.0 | Unmaintained PEM parser; replacement remains to be planned |
+| RUSTSEC-2025-0081 | unic-char-property 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
+| RUSTSEC-2025-0075 | unic-char-range 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
+| RUSTSEC-2025-0080 | unic-common 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
+| RUSTSEC-2025-0100 | unic-ucd-ident 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
+| RUSTSEC-2025-0098 | unic-ucd-version 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
 | RUSTSEC-2024-0429 | glib 0.18.5 | Soundness warning through optional Linux GTK desktop dependencies; not in the Windows package |
 | RUSTSEC-2026-0097 | rand 0.7.3 | Soundness warning through Windows `winauth`; concerns a custom logger recursively using the RNG |
 
@@ -87,6 +96,10 @@ logger described by the rand advisory. That limits the identified trigger; it
 is not a substitute for removing the old transitive dependency. A patched glib
 requires upgrading the older GTK dependency chain. Follow-up migration is still
 needed for these warnings.
+
+The [security workflow run for code revision 1026905](https://github.com/cormierconsulting/pbsgui/actions/runs/49478884307)
+passed all five gates. Its artifacts contain the full source observations,
+all ten dependency warnings and redacted secret-scan output.
 
 ## Reproduction and boundaries
 
