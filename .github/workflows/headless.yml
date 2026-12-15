@@ -1,0 +1,96 @@
+name: Server Core web interface
+
+on:
+  push:
+    branches: [main, codex/development]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: headless-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Lint engine and interfaces
+        run: cargo clippy --locked -p pbsgui-engine -p pbsgui-web -p pbsgui-cli -p pbsgui-core --all-targets -- -D warnings
+      - name: Patched authentication protocol regressions
+        if: runner.os == 'Linux'
+        run: cargo test --locked --manifest-path vendor/winauth/Cargo.toml --lib
+      - name: Windows integrated authentication handshake
+        if: runner.os == 'Windows'
+        run: cargo test --locked --manifest-path vendor/winauth/Cargo.toml --lib windows::tests::test_winapi_sspi_ntlm_auth -- --exact
+      - name: Offline operational scenarios and regressions
+        shell: pwsh
+        run: ./scripts/Test-Operational.ps1 -Profile Offline -OutputDirectory artifacts/operational/offline
+      - name: Build headless Windows binaries
+        if: runner.os == 'Windows'
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: cargo build --locked --release -p pbsgui-engine -p pbsgui-web -p pbsgui-cli
+      - name: Package Server Core
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build-server-core.ps1 -SkipBuild -Version $env:GITHUB_SHA
+      - name: Build selectable Windows installer and unified ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: |
+          npm ci --prefix .github/tools --ignore-scripts
+          New-Item -ItemType Directory -Force src-tauri/binaries | Out-Null
+          foreach ($binary in @('pbsgui-engine', 'pbsgui-web', 'pbsgui-config', 'pbsgui-cli')) {
+            Copy-Item "target/release/$binary.exe" "src-tauri/binaries/$binary-x86_64-pc-windows-msvc.exe"
+          }
+          ./.github/tools/node_modules/.bin/tauri build --config src-tauri/engine-sidecar.conf.json --config src-tauri/webview-online.conf.json
+          if ($LASTEXITCODE -ne 0) { throw 'Selectable installer build failed.' }
+          Copy-Item target/release/bundle/nsis/*-setup.exe dist/
+          ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version $env:GITHUB_SHA
+      - name: Test native Windows package lifecycle and HTTPS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($package in Get-ChildItem dist/*.zip) {
+            pwsh -NoProfile -File ./scripts/Test-Operational.ps1 -Profile Package -PackagePath $package.FullName -OutputDirectory "artifacts/operational/$($package.BaseName)"
+            if ($LASTEXITCODE -ne 0) { throw 'Package verification failed.' }
+          }
+      - name: Upload operational reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: operational-reports-${{ matrix.os }}
+          path: |
+            artifacts/operational/**/results.json
+            artifacts/operational/**/junit.xml
+            artifacts/operational/**/*.log
+          if-no-files-found: warn
+      - name: Upload Server Core package
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pbsgui-server-core-windows-x64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+            dist/*.exe
+          if-no-files-found: error

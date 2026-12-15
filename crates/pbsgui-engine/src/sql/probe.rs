@@ -165,8 +165,9 @@ pub(crate) async fn connect(
     config.host(&host);
     config.port(port);
     config.authentication(auth_method(auth, password)?);
-    // SQL Server's login-handshake certificate is typically self-signed.
-    config.trust_cert();
+    // Require encryption and authenticate the SQL host. Install the server's
+    // issuing CA in the engine service identity's trust store for private PKI.
+    config.encryption(tiberius::EncryptionLevel::Required);
 
     let tcp = TcpStream::connect((host.as_str(), port))
         .await
@@ -174,7 +175,7 @@ pub(crate) async fn connect(
     tcp.set_nodelay(true)?;
     Client::connect(config, tcp.compat_write())
         .await
-        .context("SQL Server login failed")
+        .context("SQL Server login failed; encrypted connections require a trusted certificate matching the SQL host name")
 }
 
 /// What [`crate::sql::plan::decide`] needs to know about `database` here: its

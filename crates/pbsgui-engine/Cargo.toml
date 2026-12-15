@@ -29,7 +29,7 @@ walkdir = "2"
 glob = "0.3"
 sha2 = "0.10"
 base64 = { workspace = true }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jiff = "1.1"
 # Notifications: HTTP (Slack/generic webhook) and SMTP email. rustls TLS to match
 # the rest of the stack (no OpenSSL/native-tls).
 reqwest = { version = "0.12", default-features = false, features = [
@@ -43,10 +43,11 @@ lettre = { version = "0.11", default-features = false, features = [
     "tokio1-rustls-tls",
 ] }
 # TDS client for SQL Server: identity/topology/database queries (the probe step)
-# and, later, issuing BACKUP ... TO VIRTUAL_DEVICE. rustls TLS to match pbs-client.
-tiberius = { version = "0.12", default-features = false, features = [
+# and issuing BACKUP ... TO VIRTUAL_DEVICE. Native TLS uses Windows Schannel,
+# avoiding Tiberius's obsolete rustls 0.21 dependency.
+tiberius = { version = "0.13", default-features = false, features = [
     "tds73",
-    "rustls",
+    "native-tls",
     "sql-browser-tokio",
 ] }
 # Adapts a tokio TcpStream to the futures-io traits tiberius expects.
@@ -71,7 +72,7 @@ windows-service = "0.7"
 # Read SQL Server instance names, ports, and login mode from the registry.
 winreg = "0.52"
 # Windows integrated authentication (SSPI/NTLM) for SQL Server connections.
-tiberius = { version = "0.12", default-features = false, features = ["winauth"] }
+tiberius = { version = "0.13", default-features = false, features = ["winauth"] }
 # COM bindings for the SQLVDI.dll virtual device interface (VDI streaming backup)
 # and the security APIs used to restrict the config directory's ACL.
 windows = { version = "0.58", features = [
@@ -86,3 +87,9 @@ windows-core = "0.58"
 # Enabled as the SQL/VSS modules are implemented:
 #   windows  COM bindings for SQLVDI.dll (VDI streaming) and VSS
 # windows = { version = "0.58", features = ["Win32_System_Com", "Win32_Storage_Vss"] }
+
+[dev-dependencies]
+tempfile = "3"
+hmac = "0.12"
+interprocess.workspace = true
+pbsgui-web = { path = "../pbsgui-web" }

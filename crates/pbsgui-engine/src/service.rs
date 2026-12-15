@@ -96,8 +96,8 @@ fn service_main(_arguments: Vec<OsString>) {
     }
 }
 
-fn run_service_loop() -> windows_service::Result<()> {
-    let (shutdown_tx, shutdown_rx) = std::sync::mpsc::channel::<()>();
+fn run_service_loop() -> anyhow::Result<()> {
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
 
     let handler = move |control| match control {
         ServiceControl::Stop | ServiceControl::Shutdown => {
@@ -111,39 +111,51 @@ fn run_service_loop() -> windows_service::Result<()> {
 
     status_handle.set_service_status(ServiceStatus {
         service_type: SERVICE_TYPE,
-        current_state: ServiceState::Running,
-        controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+        current_state: ServiceState::StartPending,
+        controls_accepted: ServiceControlAccept::empty(),
         exit_code: ServiceExitCode::Win32(0),
-        checkpoint: 0,
-        wait_hint: Duration::default(),
+        checkpoint: 1,
+        wait_hint: Duration::from_secs(10),
         process_id: None,
     })?;
 
     // Restrict the config directory's ACL before reading anything from it, so a
     // file an unprivileged user may have planted cannot drive this LocalSystem
     // service, then re-harden on every start.
-    crate::config::ensure_dirs();
-
-    // Run the engine (scheduler + IPC) until a stop is requested.
-    if let Ok(runtime) = tokio::runtime::Runtime::new() {
+    let result = (|| -> anyhow::Result<()> {
+        crate::config::ensure_dirs()?;
+        let runtime = tokio::runtime::Runtime::new()?;
+        status_handle.set_service_status(ServiceStatus {
+            service_type: SERVICE_TYPE,
+            current_state: ServiceState::Running,
+            controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+            exit_code: ServiceExitCode::Win32(0),
+            checkpoint: 0,
+            wait_hint: Duration::default(),
+            process_id: None,
+        })?;
         runtime.block_on(async move {
             let store = Arc::new(JobStore::load());
-            let engine = tokio::spawn(async move {
-                let _ = crate::run_engine(store, pbsgui_ipc::DEFAULT_SOCKET).await;
-            });
-            let _ = tokio::task::spawn_blocking(move || shutdown_rx.recv()).await;
-            engine.abort();
-        });
-    }
+            tokio::select! {
+                result = crate::run_engine(store, pbsgui_ipc::DEFAULT_SOCKET) => result?,
+                _ = shutdown_rx.recv() => {},
+            }
+            Ok(())
+        })
+    })();
 
     status_handle.set_service_status(ServiceStatus {
         service_type: SERVICE_TYPE,
         current_state: ServiceState::Stopped,
         controls_accepted: ServiceControlAccept::empty(),
-        exit_code: ServiceExitCode::Win32(0),
+        exit_code: if result.is_ok() {
+            ServiceExitCode::Win32(0)
+        } else {
+            ServiceExitCode::ServiceSpecific(1)
+        },
         checkpoint: 0,
         wait_hint: Duration::default(),
         process_id: None,
     })?;
-    Ok(())
+    result
 }

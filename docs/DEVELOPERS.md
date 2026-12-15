@@ -1,5 +1,10 @@
 # Developers
 
+For headless web development, packaging and console management see
+[SERVER-CORE.md](SERVER-CORE.md). The default workspace build now selects the
+engine, web host and full terminal interface ([CLI.md](CLI.md)). Use `cargo tauri dev` for the optional desktop shell or
+`--workspace` when intentionally building every crate.
+
 pbsgui is a Cargo workspace plus a static front end. The cross-platform crates
 build and test on Linux or Windows; the full desktop app, the installer, and the
 Windows-only features (the service, the tray, credential storage, and SQL Server

@@ -1,0 +1,61 @@
+name: Security scans
+on:
+  push:
+    branches: [main, codex/development]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Install scanners
+        run: |
+          python3 -m venv .scanner-venv
+          .scanner-venv/bin/pip install -r .github/security/requirements.txt
+          cargo install cargo-audit --version 0.23.0 --locked
+      - name: Prepare reports
+        run: mkdir -p artifacts/security
+      - name: Rust dependency vulnerabilities
+        if: ${{ !cancelled() }}
+        run: |
+          cargo audit --file Cargo.lock --deny warnings --json > artifacts/security/cargo-audit.json
+          cargo audit --file vendor/winauth/Cargo.lock --deny warnings --json > artifacts/security/cargo-audit-auth-tests.json
+      - name: Build tool dependency vulnerabilities
+        if: ${{ !cancelled() }}
+        run: npm audit --prefix .github/tools --json > artifacts/security/npm-audit.json
+      - name: Source security analysis
+        if: ${{ !cancelled() }}
+        env:
+          SEMGREP_SEND_METRICS: 'off'
+        run: |
+          .scanner-venv/bin/semgrep scan --config p/default --config p/security-audit --config p/rust --metrics=off --strict --json --output artifacts/security/semgrep.json --exclude artifacts --exclude target --exclude dist --exclude .scanner-venv --exclude .github/workflows .
+          python3 .github/security/check-semgrep.py artifacts/security/semgrep.json
+      - name: Workflow security analysis
+        if: ${{ !cancelled() }}
+        run: .scanner-venv/bin/zizmor --offline --min-severity medium --format json .github/workflows > artifacts/security/zizmor.json
+      - name: Full Git history secret scan
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt -o /tmp/gitleaks-checksums.txt
+          grep ' gitleaks_8.30.1_linux_x64.tar.gz$' /tmp/gitleaks-checksums.txt | sed 's|gitleaks_8.30.1_linux_x64.tar.gz|/tmp/gitleaks.tar.gz|' | sha256sum --check
+          mkdir -p /tmp/pbsgui-scanners
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp/pbsgui-scanners gitleaks
+          /tmp/pbsgui-scanners/gitleaks git --redact=100 --report-format json --report-path artifacts/security/gitleaks.json .
+      - name: Upload security reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: security-reports
+          path: artifacts/security/*.json
+          if-no-files-found: error

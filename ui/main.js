@@ -1,7 +1,7 @@
 // pbsgui frontend: manage backup jobs, run them, and browse/restore snapshots.
-// Uses the global Tauri API (app.withGlobalTauri = true), so no JS build step.
+// Runs in a browser or the Tauri shell through the shared transport.
 
-const { invoke, Channel } = window.__TAURI__.core;
+const { invoke, Channel } = window.pbsgui;
 const el = (id) => document.getElementById(id);
 
 let editing = null; // job being edited, or null for a new job
@@ -211,6 +211,9 @@ function isBrowsable(job) {
 }
 
 function showView(which) {
+  if (["jobs", "browse", "sql", "pbs", "notify"].includes(which) && location.hash !== `#${which}`) {
+    history.pushState(null, "", `#${which}`);
+  }
   el("jobs-view").classList.toggle("hidden", which !== "jobs");
   el("editor").classList.toggle("hidden", which !== "editor");
   el("browse-view").classList.toggle("hidden", which !== "browse");
@@ -2375,7 +2378,27 @@ async function discoverSql() {
   }
 }
 
-window.addEventListener("DOMContentLoaded", () => {
+window.addEventListener("DOMContentLoaded", async () => {
+  const display = el("display-mode");
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const applyDisplay = () => {
+    document.documentElement.dataset.theme = display.value === "system" ? (media.matches ? "dark" : "light") : display.value;
+  };
+  try { display.value = localStorage.getItem("pbsgui-display-mode") || "system"; } catch { /* optional browser storage */ }
+  if (!["system", "light", "dark"].includes(display.value)) display.value = "system";
+  display.onchange = () => {
+    try { localStorage.setItem("pbsgui-display-mode", display.value); } catch { /* optional browser storage */ }
+    applyDisplay();
+  };
+  media.addEventListener("change", applyDisplay);
+  window.addEventListener("storage", (event) => {
+    if (event.key === "pbsgui-display-mode") {
+      display.value = ["system", "light", "dark"].includes(event.newValue) ? event.newValue : "system";
+      applyDisplay();
+    }
+  });
+  applyDisplay();
+  await window.pbsgui.ready;
   el("tab-jobs").onclick = () => showView("jobs");
   el("tab-browse").onclick = () => {
     showView("browse");
@@ -2460,6 +2483,15 @@ window.addEventListener("DOMContentLoaded", () => {
     .then((v) => (el("build-info").textContent = v))
     .catch(() => {});
   loadJobs();
+  const restoreView = () => {
+    const view = location.hash.slice(1);
+    const tab = el(`tab-${view}`);
+    if (tab) tab.click();
+    else showView("jobs");
+  };
+  window.addEventListener("popstate", restoreView);
+  window.addEventListener("pbsgui-signed-in", () => { checkEngine(); loadJobs(); restoreView(); });
+  restoreView();
   // Keep the jobs list aware of runs in progress, including ones the scheduler
   // started in the background, so opening the app shows a backup still running.
   startRunningPoll();

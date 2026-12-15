@@ -1,8 +1,11 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
-    branches: [main]
+    branches: [main, codex/development]
   pull_request:
 
 # Cancel an in-progress run when a newer commit lands on the same branch/PR, so
@@ -19,11 +22,13 @@ jobs:
     name: Lint, test, build (Linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # WebKitGTK is Tauri's Linux webview; this lets the fast Linux job compile
       # the GUI too, so build breaks surface here instead of only on Windows.
       - name: Install Tauri Linux dependencies
@@ -41,30 +46,36 @@ jobs:
     name: Build app + installer (Windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install NASM (needed to build ring)
-        uses: ilammy/setup-nasm@v1
+        uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1
       - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@^2
+        shell: pwsh
+        run: |
+          npm ci --prefix .github/tools --ignore-scripts
+          (Resolve-Path .github/tools/node_modules/.bin).Path | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Compute build id
         shell: pwsh
         run: |
-          $short = "${{ github.sha }}".Substring(0, 7)
-          $ver = "0.0.${{ github.run_number }}"
+          $short = $env:GITHUB_SHA.Substring(0, 7)
+          $ver = "0.0.$env:GITHUB_RUN_NUMBER"
           "PBSGUI_SHORT=$short"        | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_VERSION=$ver"        | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_BUILD=$ver ($short)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           '{"version":"' + $ver + '"}' | Out-File -FilePath build-version.json -Encoding ascii
-      - name: Build engine
-        run: cargo build -p pbsgui-engine --release
-      - name: Stage engine as a Tauri sidecar
+      - name: Build engine and headless interfaces
+        run: cargo build --locked -p pbsgui-engine -p pbsgui-web -p pbsgui-cli --release
+      - name: Stage headless interfaces as Tauri sidecars
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
-          Copy-Item target/release/pbsgui-engine.exe `
-            src-tauri/binaries/pbsgui-engine-x86_64-pc-windows-msvc.exe
+          foreach ($binary in @('pbsgui-engine', 'pbsgui-web', 'pbsgui-config', 'pbsgui-cli')) {
+            Copy-Item "target/release/$binary.exe" "src-tauri/binaries/$binary-x86_64-pc-windows-msvc.exe"
+          }
       - name: Build app and NSIS installers (offline + online)
         # The windows config adds the engine as a bundled sidecar; the base config
         # stays free of it so `tauri dev` does not require the staged binary. We
@@ -84,13 +95,13 @@ jobs:
       # builds are unsigned. Upload the two installers as SEPARATE artifacts so the
       # small online one (~5 MB) can be downloaded without the ~200 MB offline one.
       - name: Upload online installer (small)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pbsgui-installer-online-${{ env.PBSGUI_VERSION }}-${{ env.PBSGUI_SHORT }}
           path: dist/*-setup-online.exe
           if-no-files-found: error
       - name: Upload offline installer (full)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pbsgui-installer-offline-${{ env.PBSGUI_VERSION }}-${{ env.PBSGUI_SHORT }}
           path: dist/*_x64-setup.exe

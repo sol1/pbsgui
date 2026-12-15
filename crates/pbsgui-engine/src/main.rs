@@ -32,6 +32,7 @@ mod sqlsched;
 // shared core crate now, parameterized by a per-app profile. Re-export them under
 // the old `crate::` paths so the rest of the engine is unchanged; this engine uses
 // the default profile (its own identity), so behavior is identical.
+#[cfg(not(test))]
 pub(crate) use pbsgui_core::{config, secrets, signed};
 
 use std::sync::Arc;
@@ -106,11 +107,12 @@ enum ServiceAction {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    pbs_client::install_tls_provider();
     init_tracing();
     apply_worker_limit();
     match Cli::parse().command {
         Command::Serve { socket } => {
-            config::ensure_dirs();
+            config::ensure_dirs()?;
             let store = Arc::new(JobStore::load());
             tracing::info!(socket, "engine serving IPC");
             run_engine(store, &socket).await
@@ -203,3 +205,29 @@ fn apply_worker_limit() {
         }
     }
 }
+
+// Compile the real stores against in-memory credentials and a temporary config
+// directory for tests. Release builds use pbsgui-core and OS credentials.
+#[cfg(test)]
+#[path = "../../pbsgui-core/src/secrets.rs"]
+mod secrets;
+#[cfg(test)]
+#[path = "../../pbsgui-core/src/signed.rs"]
+mod signed;
+#[cfg(test)]
+mod config {
+    pub use pbsgui_core::config::unix_now;
+    pub fn config_dir() -> std::path::PathBuf {
+        static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            std::env::temp_dir().join(format!("pbsgui-engine-tests-{}", uuid::Uuid::new_v4()))
+        })
+        .clone()
+    }
+    pub fn ensure_dirs() -> anyhow::Result<()> {
+        std::fs::create_dir_all(config_dir())?;
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod operational;

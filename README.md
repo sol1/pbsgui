@@ -1,8 +1,26 @@
 # pbsgui
 
+The Windows installer now offers **Original Desktop, Web, CLI or All three**.
+Every choice includes the shared backup engine. The ZIP console installer offers
+the same selection with `Install-PBSGui.ps1 -Components Web` (or `Desktop`, `Cli`,
+`All`). Desktop requires Desktop Experience; choose Web or CLI on Server Core.
+See [installation choices and unattended setup](docs/INSTALLATION.md).
+
+This fork provides a **web interface and console configuration application for
+Windows Server Core**. Build or download the headless Server Core ZIP, run
+`Install-ServerCore.ps1` from an elevated console, and launch `pbsgui-config.exe`
+to manage the listener, HTTPS, administrator access key and web service. See
+[Server Core installation and configuration](docs/SERVER-CORE.md). The existing
+desktop client remains optional; headless builds do not require WebView2.
+
+For a complete terminal interface, launch **`pbsgui-cli.exe`** for guided menus,
+or use its `jobs`, `pbs`, `sql`, `snapshots`, `restore`, `keys`, `notifications`
+and `metrics` commands for scripts. It connects directly to the engine even when
+the web interface is stopped. See the [CLI guide](docs/CLI.md).
+
 **Back up Windows and Microsoft SQL Server to a
 [Proxmox Backup Server](https://www.proxmox.com/en/products/proxmox-backup-server)
-with a native Windows app, and restore to any point in time.**
+through a browser or the optional Windows desktop client, and restore to any point in time.**
 
 pbsgui talks to PBS through a clean-room reimplementation of the PBS backup
 protocol, so it runs natively on Windows without the Linux-only official client.
@@ -54,17 +72,29 @@ progress, and the roadmap.
 
 ## Requirements
 
+- Building from source requires **Rust 1.92 or newer** and the committed lockfile.
 - **Proxmox Backup Server 4.2 or newer** (older 3.x servers reject the backup at
   the protocol upgrade and are not supported).
-- **Windows** with the WebView2 runtime (preinstalled on current Windows; the full
-  installer can bundle it).
+- **Windows x64**, including Windows Server Core, for the headless package. Use a
+  browser on a workstation to manage the server. WebView2 is required only for the
+  optional desktop client.
 - For SQL Server: **TCP/IP enabled** on the instance, and the engine's service
   identity (`NT AUTHORITY\SYSTEM`) in the **`sysadmin`** server role. pbsgui detects
   and flags a disabled TCP/IP during discovery and tells you the fix.
 
 ## Install
 
-Download an installer from the
+For this fork's web interface, download the **pbsgui-server-core-windows-x64**
+artifact from [Server Core workflow runs](https://github.com/cormierconsulting/pbsgui/actions/workflows/headless.yml),
+or build it with `scripts/build-server-core.ps1`. Extract the ZIP and run
+`Install-ServerCore.ps1` in an elevated PowerShell console. Launch
+`pbsgui-config.exe` to configure HTTPS, the listener and administrator access key.
+See [SERVER-CORE.md](docs/SERVER-CORE.md) for complete instructions. Fork builds
+without signing credentials are unsigned.
+
+### Optional upstream desktop client
+
+For the original desktop client, download an installer from the
 [latest release](https://github.com/sol1/pbsgui/releases/latest). Two are attached;
 pick one:
 
@@ -86,18 +116,20 @@ and keeps your jobs, connections, servers, settings, and secrets.
 
 ## How it works
 
-pbsgui is two processes. The **GUI** runs unprivileged and only configures and
-monitors, so closing it never stops a backup. The **engine** does the privileged
-work (the PBS protocol, the scheduler, SQL Server, secret storage) and runs as a
-LocalSystem Windows service, so scheduled jobs run unattended. The GUI requests
-admin rights at launch (a UAC prompt) so it can connect to the engine's
-administrator-only control socket. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The **engine** does the privileged backup work (PBS protocol, scheduler, SQL Server,
+secret storage) as a LocalSystem Windows service. The **web host** runs as a separate
+service, authenticates browser sessions, serves the embedded UI, and bridges requests
+and streamed progress to the engine's administrator-only named pipe. Closing the
+browser or restarting the web host does not stop scheduled backups.
+**pbsgui-config.exe** manages web settings and the web service from a console.
+The optional desktop client connects directly to the same engine, with elevation.
+See [SERVER-CORE.md](docs/SERVER-CORE.md) and [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Good to know
 
-- **The app prompts for elevation (UAC) at launch** so the GUI can reach the
-  engine; accept the prompt. The service runs scheduled jobs whether or not the GUI
-  is open.
+- **Run the configuration console elevated.** Remote browser access requires
+  HTTPS and the generated administrator access key. The engine schedules jobs
+  whether or not a browser is open.
 - **Encryption keys cannot be recovered.** If you lose a key, backups made with it
   cannot be restored, by anyone. The key is shown only once, when you create or
   import it, so copy it into a password manager then.
@@ -107,6 +139,8 @@ administrator-only control socket. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.
 ## Documentation
 
 - [docs/](docs/README.md) - index, overview, why pbsgui exists, and the guides below.
+- [SERVER-CORE.md](docs/SERVER-CORE.md) - web interface, console configuration and headless package.
+- [CLI.md](docs/CLI.md) - complete terminal menus, scripting commands and secret handling.
 - [DEPLOYMENT.md](docs/DEPLOYMENT.md) - install and run in production.
 - [ALWAYS-ON.md](docs/ALWAYS-ON.md) - back up an Always On availability group.
 - [RELAY.md](docs/RELAY.md) - deploy relay mode (thin agent plus proxy).
@@ -114,6 +148,7 @@ administrator-only control socket. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) - components, the SQL backup strategy, and the relay.
 - [DEVELOPERS.md](docs/DEVELOPERS.md) - build from source, run, and test.
 - [TESTING.md](docs/TESTING.md) - the test tiers and the manual integration pass.
+- [OPERATIONAL-TESTS.md](docs/OPERATIONAL-TESTS.md) - executable operational scenarios and reports.
 
 ## Building from source
 
