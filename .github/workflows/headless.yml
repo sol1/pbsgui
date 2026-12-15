@@ -16,6 +16,7 @@ concurrency:
 jobs:
   verify:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -34,10 +35,10 @@ jobs:
         run: cargo clippy --locked -p pbsgui-engine -p pbsgui-web -p pbsgui-cli -p pbsgui-core --all-targets -- -D warnings
       - name: Patched authentication protocol regressions
         if: runner.os == 'Linux'
-        run: cargo test --locked -p winauth --lib
+        run: cargo test --locked --manifest-path vendor/winauth/Cargo.toml --lib
       - name: Windows integrated authentication handshake
         if: runner.os == 'Windows'
-        run: cargo test --locked -p winauth --lib windows::tests::test_winapi_sspi_ntlm_auth -- --exact
+        run: cargo test --locked --manifest-path vendor/winauth/Cargo.toml --lib windows::tests::test_winapi_sspi_ntlm_auth -- --exact
       - name: Offline operational scenarios and regressions
         shell: pwsh
         run: ./scripts/Test-Operational.ps1 -Profile Offline -OutputDirectory artifacts/operational/offline

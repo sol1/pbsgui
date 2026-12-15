@@ -16,6 +16,10 @@ The workspace applies this through `[patch.crates-io]`. Replace the patch with a
 maintained upstream release when one offers the same fix. Do not remove Windows
 integrated authentication or ignore the advisory instead.
 
-Run the portable unit tests on Linux with `cargo test --locked -p winauth --lib`.
+Run the portable unit tests on Linux with
+`cargo test --locked --manifest-path vendor/winauth/Cargo.toml --lib`.
+The standalone test lockfile is also audited; the application uses the root
+workspace lockfile. This avoids Cargo's resolver panic when selecting a
+Windows-only dependency for direct testing from the Linux workspace graph.
 Windows tests requiring a real password, SPN or domain are separate integration
 tests and require a suitable test environment; no credentials are supplied by CI.
