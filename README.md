@@ -141,6 +141,7 @@ See [SERVER-CORE.md](docs/SERVER-CORE.md) and [ARCHITECTURE.md](docs/ARCHITECTUR
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) - components, the SQL backup strategy, and the relay.
 - [DEVELOPERS.md](docs/DEVELOPERS.md) - build from source, run, and test.
 - [TESTING.md](docs/TESTING.md) - the test tiers and the manual integration pass.
+- [OPERATIONAL-TESTS.md](docs/OPERATIONAL-TESTS.md) - executable operational scenarios and reports.
 
 ## Building from source
 

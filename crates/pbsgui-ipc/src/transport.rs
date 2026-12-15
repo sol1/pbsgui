@@ -63,6 +63,16 @@ pub struct Responder<Rep = crate::Reply> {
 }
 
 impl<Rep: Serialize> Responder<Rep> {
+    /// Send protocol replies through an alternate async writer, for embedded
+    /// adapters and in-process engine tests. This does not create a listener or
+    /// change the security descriptor of production named pipes.
+    pub fn from_writer(write: impl AsyncWrite + Send + Unpin + 'static) -> Self {
+        Self {
+            write: Box::new(write),
+            _marker: PhantomData,
+        }
+    }
+
     /// Send one reply.
     pub async fn send(&mut self, reply: &Rep) -> io::Result<()> {
         let mut line =

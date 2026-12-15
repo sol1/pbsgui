@@ -28,17 +28,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Browser transport tests
-        run: node --test ui/tests/transport.test.cjs
-      - name: Web lint
-        run: cargo clippy --locked -p pbsgui-web -p pbsgui-cli --all-targets -- -D warnings
-      - name: Web and core tests
-        run: cargo test --locked -p pbsgui-web -p pbsgui-cli -p pbsgui-core
-      - name: IPC transport tests (Unix sockets)
-        if: runner.os == 'Linux'
-        run: cargo test --locked -p pbsgui-ipc
+      - name: Lint engine and interfaces
+        run: cargo clippy --locked -p pbsgui-engine -p pbsgui-web -p pbsgui-cli -p pbsgui-core --all-targets -- -D warnings
+      - name: Offline operational scenarios and regressions
+        shell: pwsh
+        run: ./scripts/Test-Operational.ps1 -Profile Offline -OutputDirectory artifacts/operational/offline
       - name: Build headless Windows binaries
         if: runner.os == 'Windows'
         env:
@@ -48,6 +42,22 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/build-server-core.ps1 -SkipBuild -Version "${{ github.sha }}"
+      - name: Test native Windows package lifecycle and HTTPS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $package = Get-ChildItem dist/*.zip | Select-Object -First 1
+          ./scripts/Test-Operational.ps1 -Profile Package -PackagePath $package.FullName -OutputDirectory artifacts/operational/package
+      - name: Upload operational reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: operational-reports-${{ matrix.os }}
+          path: |
+            artifacts/operational/**/results.json
+            artifacts/operational/**/junit.xml
+            artifacts/operational/**/*.log
+          if-no-files-found: warn
       - name: Upload Server Core package
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4

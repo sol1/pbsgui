@@ -1,0 +1,147 @@
+# Native package tests only use temporary files, loopback ports and child processes.
+function Invoke-OperationalHttp($Client, [string]$Method, [string]$Url, [string]$Body, [hashtable]$Headers = @{}) {
+    $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::new($Method), $Url)
+    $request.Version=$Client.DefaultRequestVersion; $request.VersionPolicy=$Client.DefaultVersionPolicy
+    try {
+        foreach ($name in $Headers.Keys) { [void]$request.Headers.TryAddWithoutValidation($name, [string]$Headers[$name]) }
+        if ($Body) { $request.Content = [Net.Http.StringContent]::new($Body, [Text.Encoding]::UTF8, 'application/json') }
+        $response = $Client.SendAsync($request).GetAwaiter().GetResult()
+        try {
+            $cookie = if ($response.Headers.Contains('Set-Cookie')) { [string]::Join(';', $response.Headers.GetValues('Set-Cookie')) } else {''}
+            return [pscustomobject]@{ Status=[int]$response.StatusCode; Body=$response.Content.ReadAsStringAsync().GetAwaiter().GetResult(); Cookie=$cookie; Version=$response.Version.ToString() }
+        } finally { $response.Dispose() }
+    } finally { $request.Dispose() }
+}
+
+function Start-OperationalWeb([string]$Executable, [string]$Config) {
+    $info = [Diagnostics.ProcessStartInfo]::new(); $info.FileName=$Executable
+    $info.UseShellExecute=$false; $info.CreateNoWindow=$true
+    $info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
+    foreach ($argument in @('--config',$Config,'serve')) { $info.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::new(); $process.StartInfo=$info
+    [void]$process.Start()
+    return [pscustomobject]@{ Process=$process; Stdout=$process.StandardOutput.ReadToEndAsync(); Stderr=$process.StandardError.ReadToEndAsync() }
+}
+
+function Stop-OperationalWeb($Web) {
+    if ($Web) {
+        try { if (-not $Web.Process.HasExited) { $Web.Process.Kill($true) }; $Web.Process.WaitForExit() }
+        finally { $Web.Process.Dispose() }
+    }
+}
+
+function Get-OperationalPort {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try { $listener.Start(); return $listener.LocalEndpoint.Port } finally { $listener.Stop() }
+}
+
+function Wait-OperationalWeb($Web, $Client, [string]$Url) {
+    for ($attempt=0; $attempt -lt 100; $attempt++) {
+        Assert-Operational (-not $Web.Process.HasExited) 'Native web host exited during startup.'
+        try { if ((Invoke-OperationalHttp $Client GET "$Url/health/live" '').Status -eq 200) { return } } catch { }
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'Native web host did not become healthy within its startup deadline.'
+}
+
+function Test-OperationalPackage([string]$ArchivePath) {
+    Assert-Operational $IsWindows 'Native Windows package checks must run on Windows.'
+    Assert-Operational (Test-Path -LiteralPath $ArchivePath -PathType Leaf) 'Package archive is missing.'
+    Assert-Operational (Test-Path -LiteralPath "$ArchivePath.sha256" -PathType Leaf) 'Package checksum file is missing.'
+    $expected = ((Get-Content -LiteralPath "$ArchivePath.sha256" -Raw).Trim() -split '\s+')[0]
+    Assert-Operational ((Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash -ieq $expected) 'Package checksum does not match.'
+    $script:OperationalMetadata.package_sha256=$expected.ToLowerInvariant()
+    $package = Join-Path $script:OperationalOutput 'package'
+    Assert-Operational (-not (Test-Path -LiteralPath $package)) 'Package extraction directory already exists; use a fresh output directory.'
+    $required = @('pbsgui-engine.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-ServerCore.ps1','SERVER-CORE.md','CLI.md','LICENSE')
+    $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        $names = @($zip.Entries | ForEach-Object FullName)
+        foreach ($name in $required) { Assert-Operational ($name -cin $names) "Package is missing $name." }
+        Assert-Operational (@($names | Where-Object { $_ -notin $required }).Count -eq 0) 'Package contains unexpected files.'
+        Assert-Operational (@($names | Select-Object -Unique).Count -eq $names.Count) 'Package contains duplicate entries.'
+    } finally { $zip.Dispose() }
+    [IO.Compression.ZipFile]::ExtractToDirectory($ArchivePath,$package)
+    foreach ($name in @('pbsgui-cli.exe','pbsgui-web.exe','pbsgui-config.exe')) { Invoke-OperationalTool (Join-Path $package $name) @('--version') | Out-Null }
+    Invoke-OperationalTool (Join-Path $package 'pbsgui-engine.exe') @('version') | Out-Null
+    $configFile = Join-Path $script:OperationalOutput 'web.json'
+    $configExe = Join-Path $package 'pbsgui-config.exe'
+    $webExe = Join-Path $package 'pbsgui-web.exe'
+    $initial = Invoke-OperationalTool $configExe @('--config',$configFile,'reset-key') -SensitiveOutput
+    $key = [regex]::Match($initial.Stdout, '(?m)^[0-9a-f]{64}\r?$').Value.Trim()
+    Assert-Operational ($key.Length -eq 64) 'Configuration console did not generate an access key.'
+    $config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
+    Assert-Operational (-not (Get-Content -LiteralPath $configFile -Raw).Contains($key)) 'Configuration persisted the raw access key.'
+    $show = Invoke-OperationalTool $configExe @('--config',$configFile,'show')
+    Assert-Operational (-not $show.Stdout.Contains($key) -and -not $show.Stdout.Contains($config.access_key_hash)) 'Show command exposed access credentials.'
+    $config.listen = "127.0.0.1:$(Get-OperationalPort)"
+    $config.public_url = "http://$($config.listen)"
+    $config.engine_socket = 'pbsgui-ops-intentionally-missing-' + [Guid]::NewGuid().ToString('N')
+    $config | ConvertTo-Json | Set-Content -LiteralPath $configFile -Encoding utf8
+    $client = [Net.Http.HttpClient]::new([Net.Http.HttpClientHandler]::new())
+    $client.Timeout = [TimeSpan]::FromSeconds(5)
+    $web = $null
+    try {
+        $web = Start-OperationalWeb $webExe $configFile
+        Wait-OperationalWeb $web $client $config.public_url
+        $url = $config.public_url
+        Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '').Status -eq 401) 'Unauthenticated API access succeeded.'
+        Assert-Operational ((Invoke-OperationalHttp $client GET "$url/health/ready" '').Status -eq 503) 'Missing engine was reported ready.'
+        $headers = @{Origin=$url; 'X-PBSGui-Client'='web'}
+        $login = Invoke-OperationalHttp $client POST "$url/api/session" (@{key=$key}|ConvertTo-Json -Compress) $headers
+        Assert-Operational ($login.Status -eq 200 -and $login.Cookie.Contains('HttpOnly') -and $login.Cookie.Contains('SameSite=Strict')) 'Sign-in or cookie protection failed.'
+        $cookie = $login.Cookie.Split(';')[0]; $headers.Cookie=$cookie
+        Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 200) 'Authenticated API access failed.'
+        $badOrigin = @{Origin='https://untrusted.invalid';'X-PBSGui-Client'='web';Cookie=$cookie}
+        Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"ping"}' $badOrigin).Status -eq 403) 'Cross-origin request was accepted.'
+        Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"not-an-engine-command"}' $headers).Status -eq 422) 'Malformed engine command was accepted.'
+        Assert-Operational ((Invoke-OperationalHttp $client DELETE "$url/api/session" '' $headers).Status -eq 204) 'Sign-out failed.'
+        Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 401) 'Signed-out cookie remained usable.'
+        $login = Invoke-OperationalHttp $client POST "$url/api/session" (@{key=$key}|ConvertTo-Json -Compress) @{Origin=$url;'X-PBSGui-Client'='web'}
+        $headers.Cookie=$login.Cookie.Split(';')[0]
+        Stop-OperationalWeb $web; $web=$null
+        $web=Start-OperationalWeb $webExe $configFile; Wait-OperationalWeb $web $client $url
+        Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 401) 'Web restart retained a previous session.'
+        'Native HTTP authentication, unavailable-engine readiness, schema/origin rejection, logout and restart passed.'
+    } finally { Stop-OperationalWeb $web; $client.Dispose() }
+
+    # Trust only this generated fixture certificate in this client. No Windows
+    # certificate store or global certificate-validation setting is changed.
+    if (-not ('PBSGui.OperationalCertificate' -as [type])) {
+        Add-Type -TypeDefinition @'
+namespace PBSGui {
+  public static class OperationalCertificate {
+    public static System.Net.Http.HttpClient Client(string digest) {
+      var handler = new System.Net.Http.HttpClientHandler { UseCookies = false, AllowAutoRedirect = false };
+      handler.ServerCertificateCustomValidationCallback = (request, cert, chain, errors) =>
+        cert != null && cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256) == digest;
+      return new System.Net.Http.HttpClient(handler) { Timeout = System.TimeSpan.FromSeconds(5) };
+    }
+  }
+}
+'@
+    }
+    $rsa=[Security.Cryptography.RSA]::Create(2048)
+    $request=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=127.0.0.1',$rsa,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $san=[Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new(); $san.AddIpAddress([Net.IPAddress]::Loopback); $request.CertificateExtensions.Add($san.Build())
+    $cert=$request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-1),[DateTimeOffset]::UtcNow.AddDays(1))
+    $certFile=Join-Path $script:OperationalOutput 'fixture-cert.pem'; $keyFile=Join-Path $script:OperationalOutput 'fixture-key.pem'
+    [IO.File]::WriteAllText($certFile,$cert.ExportCertificatePem()); [IO.File]::WriteAllText($keyFile,$rsa.ExportPkcs8PrivateKeyPem())
+    $config.listen="127.0.0.1:$(Get-OperationalPort)"; $config.public_url="https://$($config.listen)"; $config.certificate=$certFile; $config.private_key=$keyFile
+    $config | ConvertTo-Json | Set-Content -LiteralPath $configFile -Encoding utf8
+    $client=[PBSGui.OperationalCertificate]::Client($cert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256))
+    $client.DefaultRequestVersion=[Version]'2.0'; $client.DefaultVersionPolicy=[Net.Http.HttpVersionPolicy]::RequestVersionExact
+    $web=$null
+    try {
+        $web=Start-OperationalWeb $webExe $configFile; Wait-OperationalWeb $web $client $config.public_url
+        $headers=@{Origin=$config.public_url;'X-PBSGui-Client'='web'}
+        $login=Invoke-OperationalHttp $client POST "$($config.public_url)/api/session" (@{key=$key}|ConvertTo-Json -Compress) $headers
+        Assert-Operational ($login.Status -eq 200 -and $login.Version -eq '2.0' -and $login.Cookie.Contains('; Secure')) 'HTTPS / HTTP/2 sign-in or Secure cookie failed.'
+        $headers.Cookie=$login.Cookie.Split(';')[0]
+        Assert-Operational ((Invoke-OperationalHttp $client GET "$($config.public_url)/api/info" '' $headers).Status -eq 200) 'HTTP/2 authenticated API request failed.'
+        'Native TLS, certificate pin, negotiated HTTP/2 and authenticated API access passed.'
+    } finally {
+        Stop-OperationalWeb $web; $client.Dispose(); $cert.Dispose(); $rsa.Dispose()
+        Remove-Item -LiteralPath $keyFile,$certFile -ErrorAction SilentlyContinue
+    }
+}

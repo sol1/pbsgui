@@ -6,7 +6,7 @@
 //! (development only) a plaintext fallback file is used, with a warning, so the
 //! engines still build and run.
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 mod imp {
     use keyring::{Entry, Error};
 
@@ -35,7 +35,7 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(test)))]
 mod imp {
     //! Insecure development fallback. The product runs on Windows, where secrets
     //! go to the Credential Manager instead of this file.
@@ -79,3 +79,27 @@ mod imp {
 }
 
 pub use imp::{delete, get, set};
+
+// Unit tests must never read or modify an installed engine's credential store.
+#[cfg(test)]
+mod imp {
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
+    };
+    fn store() -> &'static Mutex<HashMap<String, String>> {
+        static STORE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+        STORE.get_or_init(Mutex::default)
+    }
+    pub fn set(key: &str, secret: &str) -> anyhow::Result<()> {
+        store().lock().unwrap().insert(key.into(), secret.into());
+        Ok(())
+    }
+    pub fn get(key: &str) -> anyhow::Result<Option<String>> {
+        Ok(store().lock().unwrap().get(key).cloned())
+    }
+    pub fn delete(key: &str) -> anyhow::Result<()> {
+        store().lock().unwrap().remove(key);
+        Ok(())
+    }
+}

@@ -3,6 +3,7 @@
 
 # Rust / Cargo
 /target/
+/artifacts/
 **/target/
 Cargo.lock.orig
 

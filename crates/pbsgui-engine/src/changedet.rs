@@ -16,7 +16,7 @@ pub fn fingerprint(sources: &[String], excludes: &[String]) -> anyhow::Result<[u
         .filter_map(|e| Pattern::new(e).ok())
         .collect();
 
-    let mut items: Vec<(String, u64, i64)> = Vec::new();
+    let mut items: Vec<(String, u64, u128)> = Vec::new();
     for source in sources {
         let root = Path::new(source);
         if root.is_dir() {
@@ -31,13 +31,13 @@ pub fn fingerprint(sources: &[String], excludes: &[String]) -> anyhow::Result<[u
                     items.push((
                         path.to_string_lossy().replace('\\', "/"),
                         md.len(),
-                        mtime_secs(&md),
+                        mtime_nanos(&md),
                     ));
                 }
             }
         } else if root.is_file() && !excluded(root, &patterns) {
             let md = std::fs::metadata(root)?;
-            items.push((source.clone(), md.len(), mtime_secs(&md)));
+            items.push((source.clone(), md.len(), mtime_nanos(&md)));
         }
     }
     items.sort();
@@ -72,10 +72,10 @@ fn state_path(job_id: &str) -> PathBuf {
     config_dir().join("state").join(format!("{job_id}.fp"))
 }
 
-fn mtime_secs(md: &std::fs::Metadata) -> i64 {
+fn mtime_nanos(md: &std::fs::Metadata) -> u128 {
     md.modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
+        .map(|d| d.as_nanos())
         .unwrap_or(0)
 }
