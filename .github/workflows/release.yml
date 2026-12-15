@@ -139,14 +139,17 @@ jobs:
         shell: pwsh
         run: ./scripts/build-server-core.ps1 -SkipBuild -Version '${{ github.ref_name }}'
 
-      - name: Stage engine as a Tauri sidecar
+      - name: Stage selectable interfaces as Tauri sidecars
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
-          Copy-Item target/release/pbsgui-engine.exe `
-            src-tauri/binaries/pbsgui-engine-x86_64-pc-windows-msvc.exe
+          foreach ($binary in @('pbsgui-engine', 'pbsgui-web', 'pbsgui-config', 'pbsgui-cli')) {
+            Copy-Item "target/release/$binary.exe" "src-tauri/binaries/$binary-x86_64-pc-windows-msvc.exe"
+          }
 
       - name: Build app and NSIS installers (offline + online)
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
         # engine-sidecar.conf.json bundles the engine sidecar; build-version.json
         # stamps the version; a generated signing config (signCommand) is appended
         # only when signing is enabled. We build twice: the default bundles WebView2 (offline,
@@ -186,6 +189,10 @@ jobs:
           $small = Get-ChildItem "$nsis/*-setup.exe" | Select-Object -First 1
           Copy-Item $small.FullName ("dist/{0}-online{1}" -f $small.BaseName, $small.Extension)
           Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Package unified Windows ZIP
+        shell: pwsh
+        run: ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version '${{ github.ref_name }}'
 
       - name: Verify the installers are signed
         # Confirm the published artifacts actually carry a valid Authenticode

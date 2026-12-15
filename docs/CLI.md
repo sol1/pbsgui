@@ -8,17 +8,18 @@ schedules are shared with the web and desktop interfaces.
 
 ## Install and launch
 
-The Server Core ZIP includes the CLI. The normal installer installs all four
-executables. To install only the backup engine and terminal interface:
+The selectable installer offers Desktop, Web, CLI or All. Select CLI, or use the
+ZIP installer to install only the backup engine and terminal interface:
 
 ```powershell
-.\Install-ServerCore.ps1 -CliOnly
+.\Install-PBSGui.ps1 -Components Cli
 & 'C:\Program Files\PBSGui\pbsgui-cli.exe'
 ```
 
-`-CliOnly` does not install or configure the web service. It refuses to upgrade an
-engine with an active dependent web service; use the full installer for that upgrade
-or stop the web service first. With the full package installed, the CLI's Web menu
+`Install-ServerCore.ps1 -CliOnly` remains compatible. CLI selection does not install
+or configure the web service. It refuses to upgrade an
+engine with an active dependent web service; choose Web/All for that upgrade
+or stop the web service first. With the web components installed, the CLI's Web menu
 opens `pbsgui-config.exe`. Those web configuration commands always use the machine
 configuration unless an explicit foreground configuration path is supplied.
 

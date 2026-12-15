@@ -53,15 +53,29 @@ function Test-OperationalPackage([string]$ArchivePath) {
     $script:OperationalMetadata.package_sha256=$expected.ToLowerInvariant()
     $package = Join-Path $script:OperationalOutput 'package'
     Assert-Operational (-not (Test-Path -LiteralPath $package)) 'Package extraction directory already exists; use a fresh output directory.'
-    $required = @('pbsgui-engine.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-ServerCore.ps1','SERVER-CORE.md','CLI.md','LICENSE')
+    $required = @('pbsgui-engine.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-ServerCore.ps1','Install-PBSGui.ps1','PBSGui.Installer.psm1','INSTALLATION.md','SERVER-CORE.md','CLI.md','LICENSE')
     $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
     try {
         $names = @($zip.Entries | ForEach-Object FullName)
         foreach ($name in $required) { Assert-Operational ($name -cin $names) "Package is missing $name." }
-        Assert-Operational (@($names | Where-Object { $_ -notin $required }).Count -eq 0) 'Package contains unexpected files.'
+        $allowed=$required+@('pbsgui.exe')
+        Assert-Operational (@($names | Where-Object { $_ -notin $allowed }).Count -eq 0) 'Package contains unexpected files.'
         Assert-Operational (@($names | Select-Object -Unique).Count -eq $names.Count) 'Package contains duplicate entries.'
     } finally { $zip.Dispose() }
     [IO.Compression.ZipFile]::ExtractToDirectory($ArchivePath,$package)
+    Import-Module (Join-Path $package 'PBSGui.Installer.psm1') -Force
+    foreach ($selection in @('Web','Cli')) {
+        $plan=Get-PBSGuiInstallPlan $package (Join-Path $script:OperationalOutput 'planned-install') $selection
+        Assert-Operational ('pbsgui-engine.exe' -in $plan.Files) 'Install plan omitted shared engine.'
+        Invoke-OperationalTool 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $package 'Install-PBSGui.ps1'),'-Components',$selection,'-PlanOnly','-InstallDirectory',(Join-Path $script:OperationalOutput 'planned-install')) | Out-Null
+    }
+    if ('pbsgui.exe' -in $names) {
+        foreach ($selection in @('Desktop','All')) {
+            Get-PBSGuiInstallPlan $package (Join-Path $script:OperationalOutput 'planned-install') $selection | Out-Null
+            Invoke-OperationalTool 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $package 'Install-PBSGui.ps1'),'-Components',$selection,'-PlanOnly','-InstallDirectory',(Join-Path $script:OperationalOutput 'planned-install')) | Out-Null
+        }
+    }
+    Remove-Module PBSGui.Installer
     foreach ($name in @('pbsgui-cli.exe','pbsgui-web.exe','pbsgui-config.exe')) { Invoke-OperationalTool (Join-Path $package $name) @('--version') | Out-Null }
     Invoke-OperationalTool (Join-Path $package 'pbsgui-engine.exe') @('version') | Out-Null
     $configFile = Join-Path $script:OperationalOutput 'web.json'

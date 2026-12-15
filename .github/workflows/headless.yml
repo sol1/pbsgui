@@ -42,12 +42,29 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/build-server-core.ps1 -SkipBuild -Version "${{ github.sha }}"
+      - name: Build selectable Windows installer and unified ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: |
+          npm install -g @tauri-apps/cli@2.13.1
+          New-Item -ItemType Directory -Force src-tauri/binaries | Out-Null
+          foreach ($binary in @('pbsgui-engine', 'pbsgui-web', 'pbsgui-config', 'pbsgui-cli')) {
+            Copy-Item "target/release/$binary.exe" "src-tauri/binaries/$binary-x86_64-pc-windows-msvc.exe"
+          }
+          tauri build --config src-tauri/engine-sidecar.conf.json --config src-tauri/webview-online.conf.json
+          if ($LASTEXITCODE -ne 0) { throw 'Selectable installer build failed.' }
+          Copy-Item target/release/bundle/nsis/*-setup.exe dist/
+          ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version "${{ github.sha }}"
       - name: Test native Windows package lifecycle and HTTPS
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $package = Get-ChildItem dist/*.zip | Select-Object -First 1
-          ./scripts/Test-Operational.ps1 -Profile Package -PackagePath $package.FullName -OutputDirectory artifacts/operational/package
+          foreach ($package in Get-ChildItem dist/*.zip) {
+            ./scripts/Test-Operational.ps1 -Profile Package -PackagePath $package.FullName -OutputDirectory "artifacts/operational/$($package.BaseName)"
+            if ($LASTEXITCODE -ne 0) { throw 'Package verification failed.' }
+          }
       - name: Upload operational reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -66,4 +83,5 @@ jobs:
           path: |
             dist/*.zip
             dist/*.sha256
+            dist/*.exe
           if-no-files-found: error

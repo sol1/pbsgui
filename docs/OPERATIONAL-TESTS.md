@@ -36,6 +36,7 @@ The repository ignores `artifacts/`.
 | OFF-07 | Real engine handler, real HTTP host and actual CLI agree on persisted state | Test-only pipe, loopback, temporary stores |
 | OFF-08 | Production IPC listener can exchange messages using its normal ACL | Temporary named pipes/Unix sockets |
 | OFF-09 | Missing package/live-target inputs return failure and emit failing JSON/JUnit, rather than false success | Local preflight only |
+| OFF-10 | Desktop/Web/CLI/All selection, upgrade guards, optional PATH and scoped firewall behavior | Temporary files, mocked machine APIs |
 | PKG-01 | ZIP integrity, expected contents, executable startup, configuration and HTTP/TLS lifecycle work | Extracted package and disposable configuration |
 
 OFF-08 needs elevation on Windows because production named pipes permit SYSTEM

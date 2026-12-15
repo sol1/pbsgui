@@ -10,6 +10,7 @@ from the development branch when installing the web/CLI version.
 
 | Guide | Contents |
 | --- | --- |
+| [Installation choices]({{wiki}}/Installation-Choices) | Original Desktop, Web, CLI or All; graphical, console and unattended installation |
 | [Getting started]({{wiki}}/Getting-Started) | Downloads, prerequisites, full or CLI-only installation, first backup and upgrades |
 | [Windows Server Core and web configuration]({{wiki}}/Windows-Server-Core) | Listener, HTTPS certificates, access keys, sessions, firewall and web service commands |
 | [Complete CLI reference]({{wiki}}/CLI-Reference) | Guided menus, scripting, JSON, jobs, connections, restores and secret handling |

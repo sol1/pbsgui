@@ -14,10 +14,14 @@ Extract `pbsgui-server-core-*-windows-x64.zip` into a temporary directory. From 
 elevated Windows PowerShell console in that directory:
 
 ```powershell
-.\Install-ServerCore.ps1
+.\Install-ServerCore.ps1 -Components Web
 ```
 
-The script installs binaries into `C:\Program Files\PBSGui`, registers the existing
+Without `-Components`, the console offers Original Desktop, Web, CLI or All.
+The Server Core ZIP supplies Web/CLI; Desktop/All require the unified Windows
+package and Windows Desktop Experience. See [INSTALLATION.md](INSTALLATION.md).
+
+The Web selection installs binaries into `C:\Program Files\PBSGui`, registers the existing
 backup engine and the new `pbsgui-web` service, and starts them. On first install,
 the console configuration menu opens. Record the administrator access key shown
 once, configure the listener, and exit the menu to finish installation. The
@@ -26,7 +30,9 @@ Configure HTTPS and a remote listener for administration from a workstation.
 
 For full backup management from a terminal, launch `pbsgui-cli.exe`. It provides
 guided menus and scriptable commands without the web listener. To install only the
-engine and CLI, use `Install-ServerCore.ps1 -CliOnly`. See [CLI.md](CLI.md).
+engine and CLI, use `Install-ServerCore.ps1 -Components Cli` (`-CliOnly` remains an
+alias). Web selection includes the configuration console; All includes every
+interface. See [CLI.md](CLI.md).
 
 The services use LocalSystem. The web service depends on `pbsgui-engine`; stopping
 or restarting the web service does not stop scheduled backups. Updating the engine
@@ -34,6 +40,8 @@ does stop it: perform package upgrades outside an active backup/restore window.
 The installer preserves `%ProgramData%\pbsgui` and rejects migration from a service
 registered at a different binary location until you explicitly choose that location
 or remove the old service. It never deletes backup configuration or stored secrets.
+The installer asks about system PATH and a scoped web firewall rule; both are
+optional. `-AddToPath -OpenFirewall` supplies the choices for unattended setup.
 
 ## Console management
 
@@ -48,7 +56,7 @@ Settings are stored in `%ProgramData%\pbsgui\web.json`, protected by the existin
 SYSTEM/Administrators directory ACL. Run the console elevated. Only a SHA-256
 digest of the generated 256-bit access key is stored. `show` never prints that
 digest or key. Certificate private keys must also be readable only by SYSTEM and
-Administrators. Keep the full package's four executables together.
+Administrators. Keep `pbsgui-config.exe` and `pbsgui-web.exe` together.
 
 Changes apply on web service restart. Key rotation plus restart revokes every
 existing browser session. Disabling the listener requires stopping or restarting
@@ -69,11 +77,12 @@ The browser URL must match the certificate's hostname, include the listener's po
 and have no path or trailing slash. Remote listeners require HTTPS. Configure DNS
 to point that hostname at this server, and use a certificate trusted by the client.
 Only that exact Host and Origin are accepted. No reverse proxy or forwarded-header
-trust is configured. The installer does not open firewall ports. If remote access is
-needed, add a Windows Firewall rule restricted to your administration subnet, for example:
+trust is configured. The installer can create a scoped firewall rule when you
+approve its firewall question. Otherwise, add a Windows Firewall rule restricted
+to your administration subnet, for example:
 
 ```powershell
-New-NetFirewallRule -DisplayName 'PBSGui web management' -Direction Inbound -Protocol TCP -LocalPort 8079 -RemoteAddress 192.168.10.0/24 -Action Allow
+New-NetFirewallRule -DisplayName 'PBSGui web management' -Direction Inbound -Protocol TCP -LocalPort 8079 -RemoteAddress 192.168.10.0/24 -Profile Domain,Private -Action Allow
 ```
 
 Open `https://backup.example.internal:8079` from the workstation and sign in with

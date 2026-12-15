@@ -1,5 +1,11 @@
 # pbsgui
 
+The Windows installer now offers **Original Desktop, Web, CLI or All three**.
+Every choice includes the shared backup engine. The ZIP console installer offers
+the same selection with `Install-PBSGui.ps1 -Components Web` (or `Desktop`, `Cli`,
+`All`). Desktop requires Desktop Experience; choose Web or CLI on Server Core.
+See [installation choices and unattended setup](docs/INSTALLATION.md).
+
 This fork provides a **web interface and console configuration application for
 Windows Server Core**. Build or download the headless Server Core ZIP, run
 `Install-ServerCore.ps1` from an elevated console, and launch `pbsgui-config.exe`

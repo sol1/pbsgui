@@ -4,6 +4,11 @@ This guide applies to [{{branch}}]({{repo}}/tree/{{branch}}) in this fork.
 
 ## Choose a package
 
+The Windows graphical installer offers **Original Desktop, Web, CLI or All**.
+All choices share the backup engine. Desktop/All require Desktop Experience;
+select Web or CLI on Server Core. See [installation choices]({{wiki}}/Installation-Choices)
+for the executable installer, unified ZIP, unattended flags and upgrade behavior.
+
 Open [Server Core workflow runs]({{repo}}/actions/workflows/headless.yml), choose
 a successful run for `{{branch}}`, and download **pbsgui-server-core-windows-x64**.
 The downloaded Actions artifact contains a versioned Windows ZIP and its `.sha256`
@@ -18,7 +23,7 @@ The package contains:
 | `pbsgui-web.exe` | Authenticated HTTP/HTTPS UI host and its Windows service |
 | `pbsgui-config.exe` | Console management of the web listener, TLS, access key and service |
 | `pbsgui-cli.exe` | Full backup administration using menus or scripting commands |
-| `Install-ServerCore.ps1` | Elevated installation and upgrades |
+| `Install-PBSGui.ps1`, `PBSGui.Installer.psm1`, `Install-ServerCore.ps1` | Selectable elevated installation and upgrades |
 | `SERVER-CORE.md`, `CLI.md`, `LICENSE` | Offline setup/reference material and license |
 
 Fork artifacts without configured signing credentials are unsigned. CI artifacts
@@ -37,7 +42,7 @@ are development builds rather than a published production release.
 - For remote browser access, a matching PEM certificate/private key, DNS and an
   administration-subnet firewall rule.
 
-The packaged executables need no WebView2, IIS, Node.js, .NET application runtime
+The headless executables need no WebView2, IIS, Node.js, .NET application runtime
 or separately installed Visual C++ Redistributable. PowerShell is used by the
 installer; PowerShell 7+ is required by the operational test runner.
 
@@ -46,7 +51,7 @@ installer; PowerShell 7+ is required by the operational test runner.
 From the extracted package, in an elevated PowerShell console:
 
 ```powershell
-.\Install-ServerCore.ps1
+.\Install-PBSGui.ps1 -Components Web
 ```
 
 The default directory is `C:\Program Files\PBSGui`. The installer registers and
@@ -57,23 +62,25 @@ and the listener as needed, then exit the console to finish installation.
 The initial URL is `http://127.0.0.1:8079`, accessible on the server only. Server
 Core users normally configure HTTPS for access from a workstation. Follow
 [web configuration]({{wiki}}/Windows-Server-Core) for the exact listener, certificate,
-session and firewall commands. The installer does not open firewall ports.
+session and firewall commands. The installer asks before adding PBSGui to PATH
+or allowing the configured web port through a scoped Windows Firewall rule.
 
 ## Install only the engine and full CLI
 
 ```powershell
-.\Install-ServerCore.ps1 -CliOnly
+.\Install-PBSGui.ps1 -Components Cli
 & 'C:\Program Files\PBSGui\pbsgui-cli.exe'
 ```
 
 This installs the engine and complete terminal interface without configuring a
 web service. For an existing installation with an active dependent web service,
-use the full installer to upgrade both or stop the web service first. CLI-only
+choose Web/All to upgrade both or stop the web service first. CLI-only
 installation does not silently take over or stop an active web installation.
 
 ## Configure the first job
 
-In an elevated terminal:
+Use the browser for a Web installation. If the CLI is installed, use an elevated
+terminal for the following commands:
 
 ```powershell
 cd 'C:\Program Files\PBSGui'

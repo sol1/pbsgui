@@ -1,6 +1,7 @@
 **PBSGui documentation**
 
 - [Home]({{wiki}})
+- [Installation choices]({{wiki}}/Installation-Choices)
 - [Getting started]({{wiki}}/Getting-Started)
 - [Server Core / web configuration]({{wiki}}/Windows-Server-Core)
 - [Complete CLI]({{wiki}}/CLI-Reference)

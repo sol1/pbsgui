@@ -38,6 +38,7 @@ pbsgui runs SQL backups two ways.
 
 | Doc | For | Contents |
 | --- | --- | --- |
+| [INSTALLATION.md](INSTALLATION.md) | Operators | Choose Desktop, Web, CLI or All; graphical, console and unattended installation. |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Operators | Install and run pbsgui in production. Requirements, single-host setup, the first backup, upgrades. |
 | [ALWAYS-ON.md](ALWAYS-ON.md) | Operators | Always On availability groups. What runs on which replica, the backup preference, log truncation and shrinking, and troubleshooting `LOG_BACKUP`. |
 | [RELAY.md](RELAY.md) | Operators | Deploy relay mode. Topology, ports, credentials, the step-by-step proxy and agent setup, and troubleshooting. |

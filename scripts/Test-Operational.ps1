@@ -64,6 +64,9 @@ switch ($Profile) {
             . "$PSScriptRoot/operational/Runner.ps1"
             Test-OperationalRunnerFailure
         }
+        Invoke-OperationalCheck 'OFF-10' 'Installer component selection and upgrade preflight' {
+            Invoke-OperationalTool ([Environment]::ProcessPath) @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-Installer.ps1')) | Out-Null
+        }
         Add-OperationalSkip 'LIVE' 'Live PBS / SQL / Windows services' 'Choose an explicit live profile and disposable test targets; offline success does not qualify production recovery.'
     }
     'Package' {

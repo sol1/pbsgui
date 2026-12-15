@@ -3,6 +3,13 @@
 These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
 This page describes implementation and test evidence, not a production deployment.
 
+The development installer now offers Original Desktop, Web, CLI or All three,
+with the shared engine included in each choice. The graphical and console
+installers share component and upgrade logic. See
+[installation choices]({{wiki}}/Installation-Choices) for setup and unattended flags.
+Optional questions cover the system PATH and a Windows Firewall rule for the
+configured web port. Both default to leaving the machine unchanged.
+
 | Commit | Change |
 | --- | --- |
 | [12b2774]({{repo}}/commit/12b2774) | Standalone web UI, authenticated sessions, HTTPS configuration console, web Windows service and headless package |

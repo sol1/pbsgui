@@ -26,8 +26,9 @@ does not restart the engine.
   listener's port. The hostname must match DNS and the TLS certificate.
 - Supply both PEM certificate and private-key paths. SYSTEM needs access to the
   private key, which should be readable only by SYSTEM/Administrators.
-- The installer does not create a firewall rule. Restrict a new rule to the
-  administration subnet.
+- The installer creates a scoped firewall rule only when selected. Its default
+  covers Domain/Private networks and the local subnet. Review the administration
+  subnet and configured port if a workstation cannot connect.
 - The host validates both HTTP/1 Host and HTTP/2 authority, plus request Origin.
   Use the configured URL directly. Forwarded-header/reverse-proxy trust is not configured.
 
