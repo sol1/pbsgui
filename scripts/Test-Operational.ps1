@@ -142,3 +142,6 @@ switch ($Profile) {
 }
 $failures = Write-OperationalReport $Profile
 if ($failures) { exit 1 }
+# Expected negative native checks must not leak their exit code to a caller
+# invoking this script repeatedly (such as the CI package loop).
+$global:LASTEXITCODE = 0

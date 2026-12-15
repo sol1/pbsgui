@@ -16,9 +16,9 @@ native TLS removed those matches. Windows SQL connections use Schannel; Linux
 builds require OpenSSL development libraries. The PBS/web/relay rustls provider
 uses AWS-LC, with supported post-quantum key exchange and classical fallback.
 
-The desktop locks a compatible Tauri runtime/build/code-generation cohort. Newer
-macros generated API calls absent from the selected runtime, so these packages
-must be upgraded together. Patched transitive dependencies remain in the lockfile.
+The desktop locks a compatible Tauri runtime/build/code-generation cohort. The
+workspace now requires Rust 1.92 or newer, allowing the maintained Tauri/GTK/GLib
+cohort to resolve together. Both Windows and Linux desktop support remain.
 
 The source/workflow review also changed:
 
@@ -55,7 +55,7 @@ The local remediation scans on 2026-12-15 used:
 
 | Check | Tool | Result |
 | --- | --- | --- |
-| Rust dependencies, full workspace | Cargo Audit 0.23.0 / current RustSec database | 0 vulnerability matches; 10 advisory warnings below |
+| Rust dependencies, full workspace | Cargo Audit 0.23.0 / current RustSec database | 0 vulnerability matches; 0 advisory warnings after remediation |
 | Locked Tauri build tooling | npm audit | 0 reported vulnerabilities |
 | Application source | Semgrep CE 1.189.0; `p/default`, `p/security-audit`, `p/rust` | 0 warning/error findings; 56 informational review observations |
 | GitHub Actions | zizmor 1.33.1, offline audits | 0 medium/high findings; one informational suggestion to use `gh release` |
@@ -73,40 +73,40 @@ zizmor; they are explicitly excluded from the source Semgrep job. PowerShell and
 NSIS service/installer behavior also received targeted source review and isolated
 operational tests. Static analysis does not prove native FFI memory safety.
 
-## Remaining advisory warnings
+## Advisory warning remediation
 
-These warnings remain visible in Cargo Audit's JSON output. They are not silently
-ignored or represented as a fully clean dependency audit.
+All ten previous warnings have been removed from the resolved dependency graph.
+The dependency gate now runs with `--deny warnings`; no advisory ignores were added.
 
 | Advisory | Dependency | Status |
 | --- | --- | --- |
-| RUSTSEC-2026-0543 | chrono 0.4.46 | Unmaintained; replacing scheduling/date APIs needs a separate migration |
-| RUSTSEC-2024-0370 | proc-macro-error 1.0.4 | Unmaintained transitive build dependency |
-| RUSTSEC-2025-0134 | rustls-pemfile 2.2.0 | Unmaintained PEM parser; replacement remains to be planned |
-| RUSTSEC-2025-0081 | unic-char-property 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
-| RUSTSEC-2025-0075 | unic-char-range 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
-| RUSTSEC-2025-0080 | unic-common 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
-| RUSTSEC-2025-0100 | unic-ucd-ident 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
-| RUSTSEC-2025-0098 | unic-ucd-version 0.9.0 | Unmaintained Unicode helper through the compatible desktop dependency cohort |
-| RUSTSEC-2024-0429 | glib 0.18.5 | Soundness warning through optional Linux GTK desktop dependencies; not in the Windows package |
-| RUSTSEC-2026-0097 | rand 0.7.3 | Soundness warning through Windows `winauth`; concerns a custom logger recursively using the RNG |
+| RUSTSEC-2026-0543 | chrono 0.4.46 | Replaced with Jiff; scheduler, backup timestamps and SQL STOPAT formatting migrated |
+| RUSTSEC-2024-0370 | proc-macro-error 1.0.4 | Removed by the coordinated Tauri/GTK and file-dialog upgrades |
+| RUSTSEC-2025-0134 | rustls-pemfile 2.2.0 | Removed by axum-server 0.9.2, which uses rustls-pki-types PEM parsing |
+| RUSTSEC-2025-0081 | unic-char-property 0.9.0 | Removed by the Tauri/URL pattern upgrade |
+| RUSTSEC-2025-0075 | unic-char-range 0.9.0 | Removed by the Tauri/URL pattern upgrade |
+| RUSTSEC-2025-0080 | unic-common 0.9.0 | Removed by the Tauri/URL pattern upgrade |
+| RUSTSEC-2025-0100 | unic-ucd-ident 0.9.0 | Removed by the Tauri/URL pattern upgrade |
+| RUSTSEC-2025-0098 | unic-ucd-version 0.9.0 | Removed by the Tauri/URL pattern upgrade |
+| RUSTSEC-2024-0429 | glib 0.18.5 | Updated to glib 0.22 through the maintained desktop cohort |
+| RUSTSEC-2026-0097 | rand 0.7.3 | Windows authentication uses a documented winauth patch with rand 0.8.8 |
 
-The application uses tracing and does not intentionally install the recursive RNG
-logger described by the rand advisory. That limits the identified trigger; it
-is not a substitute for removing the old transitive dependency. A patched glib
-requires upgrading the older GTK dependency chain. Follow-up migration is still
-needed for these warnings.
+The [winauth patch](../vendor/winauth/README.pbsgui.md) retains integrated Windows
+authentication and includes upstream source provenance and licenses. Its portable
+protocol tests and Windows SSPI handshake run in CI. Scheduling regressions cover
+DST gaps (including half-hour changes), repeated times and leap-year month ends.
 
-The [security workflow run for code revision 1026905](https://github.com/cormierconsulting/pbsgui/actions/runs/49478884307)
-passed all five gates. Its artifacts contain the full source observations,
-all ten dependency warnings and redacted secret-scan output.
+The non-dependency scanner counts above record the earlier full scan at revision
+`1026905`. Every push repeats all security gates; use the latest
+[security workflow reports](https://github.com/cormierconsulting/pbsgui/actions/workflows/security.yml)
+for the exact source revision and its informational observations.
 
 ## Reproduction and boundaries
 
 From a checkout, with the pinned scanner versions installed:
 
 ```powershell
-cargo audit --file Cargo.lock --json
+cargo audit --file Cargo.lock --deny warnings --json
 npm audit --prefix .github/tools --json
 semgrep scan --config p/default --config p/security-audit --config p/rust --metrics=off --strict --exclude artifacts --exclude target --exclude dist --exclude .github/workflows .
 zizmor --offline --format json .github/workflows
@@ -114,9 +114,8 @@ gitleaks git --redact=100 --report-format json --report-path gitleaks.json .
 ```
 
 The CI source gate fails on Semgrep warning/error findings and scanner errors;
-the workflow gate fails at medium or higher. Informational observations and
-RustSec warning categories remain in reports. No scanner exclusion allows a
-known Rust vulnerability to pass the dependency gate.
+the workflow gate fails at medium or higher. Informational observations remain in
+reports. RustSec warnings and vulnerabilities both fail the dependency gate.
 
 Use an administrator-owned installation folder that unprivileged users cannot
 modify, normally `C:\Program Files\PBSGui`, especially when opting into machine

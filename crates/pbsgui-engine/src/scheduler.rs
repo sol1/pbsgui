@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{Datelike, Days, Local, NaiveDate, TimeZone};
+use jiff::{civil::Date, tz::TimeZone, Span, Timestamp};
 use pbsgui_ipc::{Job, JobSource, Reply, Schedule, SqlProtection};
 use tokio::sync::mpsc;
 
@@ -174,11 +174,14 @@ fn latest_occurrence(schedule: &Schedule, now: i64) -> Option<(i64, bool)> {
         | Schedule::Monthly { hour, minute, .. } => (*hour, *minute),
         Schedule::Manual | Schedule::Interval { .. } => return None,
     };
-    let today = Local.timestamp_opt(now, 0).single()?.date_naive();
+    let today = Timestamp::from_second(now)
+        .ok()?
+        .to_zoned_datetime(TimeZone::system())
+        .date();
     // Two months back covers every monthly day, including one that is skipped
     // because it fell on a DST gap.
     for back in 0..=62u64 {
-        let date = today.checked_sub_days(Days::new(back))?;
+        let date = today.checked_sub(Span::new().days(back as i64)).ok()?;
         if !runs_on(schedule, date) {
             continue;
         }
@@ -191,46 +194,35 @@ fn latest_occurrence(schedule: &Schedule, now: i64) -> Option<(i64, bool)> {
 }
 
 /// Whether a timed schedule has an occurrence on `date`.
-fn runs_on(schedule: &Schedule, date: NaiveDate) -> bool {
+fn runs_on(schedule: &Schedule, date: Date) -> bool {
     match schedule {
         Schedule::Daily { .. } => true,
         Schedule::Weekly { days, .. } => {
-            days.contains(&(date.weekday().num_days_from_sunday() as u8))
+            days.contains(&(date.weekday().to_sunday_zero_offset() as u8))
         }
-        Schedule::Monthly { day, .. } => date.day() == u32::from(*day).min(days_in_month(date)),
+        Schedule::Monthly { day, .. } => {
+            u32::from(date.day() as u8) == u32::from(*day).min(days_in_month(date))
+        }
         Schedule::Manual | Schedule::Interval { .. } => false,
     }
 }
 
-fn days_in_month(date: NaiveDate) -> u32 {
-    let (y, m) = (date.year(), date.month());
-    let next = if m == 12 {
-        NaiveDate::from_ymd_opt(y + 1, 1, 1)
-    } else {
-        NaiveDate::from_ymd_opt(y, m + 1, 1)
-    };
-    next.and_then(|n| n.pred_opt())
-        .map(|d| d.day())
-        .unwrap_or(28)
+fn days_in_month(date: Date) -> u32 {
+    date.days_in_month() as u32
 }
 
-/// Unix time of `date` at local HH:MM. In a DST gap (the time does not exist
-/// that day) the occurrence moves to the end of the gap.
-fn local_unix(date: NaiveDate, hour: u8, minute: u8) -> Option<i64> {
-    let naive = date.and_hms_opt(u32::from(hour), u32::from(minute), 0)?;
-    match Local.from_local_datetime(&naive) {
-        chrono::LocalResult::Single(t) => Some(t.timestamp()),
-        chrono::LocalResult::Ambiguous(first, _) => Some(first.timestamp()),
-        chrono::LocalResult::None => {
-            let later = naive + chrono::Duration::hours(1);
-            Local
-                .from_local_datetime(&later)
-                .earliest()
-                .map(|t| t.timestamp())
-        }
-    }
+/// Resolve a local schedule using the earlier repetition in a DST fold and
+/// shift a missing time forward by the size of the gap.
+fn local_unix(date: Date, hour: u8, minute: u8) -> Option<i64> {
+    local_unix_in(&TimeZone::system(), date, hour, minute)
 }
 
+fn local_unix_in(zone: &TimeZone, date: Date, hour: u8, minute: u8) -> Option<i64> {
+    let time = jiff::civil::Time::new(hour.try_into().ok()?, minute.try_into().ok()?, 0, 0).ok()?;
+    zone.to_zoned_datetime(date.to_datetime(time))
+        .ok()
+        .map(|t| t.timestamp().as_second())
+}
 /// Reject a schedule the scheduler cannot run (out-of-range time, a weekly
 /// schedule with no days, a month day outside 1-31).
 pub fn validate(schedule: &Schedule) -> anyhow::Result<()> {
@@ -292,6 +284,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn daylight_saving_gaps_shift_forward_and_folds_choose_the_first_instant() {
+        let zone = TimeZone::get("America/New_York").unwrap();
+        let spring = local_unix_in(&zone, Date::new(2026, 3, 8).unwrap(), 2, 30).unwrap();
+        assert_eq!(
+            spring,
+            "2026-03-08T07:30:00Z"
+                .parse::<Timestamp>()
+                .unwrap()
+                .as_second()
+        );
+        let fall = local_unix_in(&zone, Date::new(2026, 11, 1).unwrap(), 1, 30).unwrap();
+        assert_eq!(
+            fall,
+            "2026-11-01T05:30:00Z"
+                .parse::<Timestamp>()
+                .unwrap()
+                .as_second()
+        );
+        let half_hour = TimeZone::get("Australia/Lord_Howe").unwrap();
+        let gap = local_unix_in(&half_hour, Date::new(2026, 10, 4).unwrap(), 2, 15).unwrap();
+        assert_eq!(
+            gap,
+            "2026-10-03T15:45:00Z"
+                .parse::<Timestamp>()
+                .unwrap()
+                .as_second()
+        );
+    }
+
+    #[test]
+    fn calendar_clamping_handles_leap_years_and_invalid_times() {
+        assert_eq!(days_in_month(Date::new(2028, 2, 1).unwrap()), 29);
+        assert_eq!(days_in_month(Date::new(2026, 2, 1).unwrap()), 28);
+        assert!(local_unix_in(&TimeZone::UTC, Date::new(2026, 1, 1).unwrap(), 24, 0).is_none());
+    }
+
+    #[test]
     fn manual_is_never_due() {
         assert!(!schedule_due(&Schedule::Manual, None, 1_000_000));
     }
@@ -308,11 +337,12 @@ mod tests {
     /// Unix time of a local date and time (June 2026 has no DST change in
     /// common time zones, so these hold wherever the tests run).
     fn at(day: u32, hour: u32, minute: u32) -> i64 {
-        Local
-            .with_ymd_and_hms(2026, 6, day, hour, minute, 0)
-            .single()
-            .unwrap()
-            .timestamp()
+        local_unix(
+            Date::new(2026, 6, day as i8).unwrap(),
+            hour as u8,
+            minute as u8,
+        )
+        .unwrap()
     }
 
     #[test]

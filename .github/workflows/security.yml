@@ -27,7 +27,7 @@ jobs:
         run: mkdir -p artifacts/security
       - name: Rust dependency vulnerabilities
         if: ${{ !cancelled() }}
-        run: cargo audit --file Cargo.lock --json > artifacts/security/cargo-audit.json
+        run: cargo audit --file Cargo.lock --deny warnings --json > artifacts/security/cargo-audit.json
       - name: Build tool dependency vulnerabilities
         if: ${{ !cancelled() }}
         run: npm audit --prefix .github/tools --json > artifacts/security/npm-audit.json

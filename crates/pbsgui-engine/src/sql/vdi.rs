@@ -892,8 +892,8 @@ mod windows_impl {
             .and_then(|r| r.get::<i32, _>(0))
             .unwrap_or(0);
         let local_unix = target_unix + (offset_min as i64) * 60;
-        let stopat = chrono::DateTime::from_timestamp(local_unix, 0)
-            .map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string())
+        let stopat = jiff::Timestamp::from_second(local_unix)
+            .map(|d| d.strftime("%Y-%m-%dT%H:%M:%S").to_string())
             .unwrap_or_default();
 
         // MOVE clauses (new name only), read from the full = the first image.
@@ -1150,8 +1150,8 @@ mod windows_impl {
             .and_then(|r| r.get::<i32, _>(0))
             .unwrap_or(0);
         let local_unix = target_unix + (offset_min as i64) * 60;
-        let stopat = chrono::DateTime::from_timestamp(local_unix, 0)
-            .map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string())
+        let stopat = jiff::Timestamp::from_second(local_unix)
+            .map(|d| d.strftime("%Y-%m-%dT%H:%M:%S").to_string())
             .unwrap_or_default();
 
         let moves = if new_name {

@@ -353,13 +353,13 @@ pub(crate) async fn serve_with_ready(
     let app = router(config.clone()).into_make_service();
     match tls {
         Some(tls) => {
-            axum_server::from_tcp_rustls(listener, tls)
+            axum_server::from_tcp_rustls(listener, tls)?
                 .handle(handle)
                 .serve(app)
                 .await?;
         }
         _ => {
-            axum_server::from_tcp(listener)
+            axum_server::from_tcp(listener)?
                 .handle(handle)
                 .serve(app)
                 .await?;

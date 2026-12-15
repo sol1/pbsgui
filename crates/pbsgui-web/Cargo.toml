@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version = "1.85"
+rust-version.workspace = true
 
 [[bin]]
 name = "pbsgui-web"
@@ -26,7 +26,7 @@ tracing-subscriber.workspace = true
 pbsgui-core = { path = "../pbsgui-core" }
 pbsgui-ipc = { path = "../pbsgui-ipc" }
 axum = "0.8"
-axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
+axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 tokio-stream = "0.1"
 rand = "0.8"

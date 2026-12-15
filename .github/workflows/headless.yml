@@ -32,6 +32,12 @@ jobs:
           node-version: '22'
       - name: Lint engine and interfaces
         run: cargo clippy --locked -p pbsgui-engine -p pbsgui-web -p pbsgui-cli -p pbsgui-core --all-targets -- -D warnings
+      - name: Patched authentication protocol regressions
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p winauth --lib
+      - name: Windows integrated authentication handshake
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p winauth --lib windows::tests::test_winapi_sspi_ntlm_auth -- --exact
       - name: Offline operational scenarios and regressions
         shell: pwsh
         run: ./scripts/Test-Operational.ps1 -Profile Offline -OutputDirectory artifacts/operational/offline
@@ -64,7 +70,7 @@ jobs:
         shell: pwsh
         run: |
           foreach ($package in Get-ChildItem dist/*.zip) {
-            ./scripts/Test-Operational.ps1 -Profile Package -PackagePath $package.FullName -OutputDirectory "artifacts/operational/$($package.BaseName)"
+            pwsh -NoProfile -File ./scripts/Test-Operational.ps1 -Profile Package -PackagePath $package.FullName -OutputDirectory "artifacts/operational/$($package.BaseName)"
             if ($LASTEXITCODE -ne 0) { throw 'Package verification failed.' }
           }
       - name: Upload operational reports

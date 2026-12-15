@@ -141,18 +141,12 @@ impl FixedIndex {
         let chunk_size = u64::from_le_bytes(bytes[72..80].try_into().unwrap());
 
         let body = &bytes[HEADER_LEN..];
-        if body.len() % DIGEST_LEN != 0 {
+        if !body.len().is_multiple_of(DIGEST_LEN) {
             return Err(PbsError::Protocol(
                 "fixed index body is not a whole number of digests".into(),
             ));
         }
-        let digests = body
-            .chunks_exact(DIGEST_LEN)
-            .map(|c| {
-                let d: [u8; DIGEST_LEN] = c.try_into().unwrap();
-                d
-            })
-            .collect();
+        let digests = body.as_chunks::<DIGEST_LEN>().0.to_vec();
 
         Ok(Self {
             ctime,
@@ -265,13 +259,15 @@ impl DynamicIndex {
         let index_csum: [u8; DIGEST_LEN] = bytes[32..64].try_into().unwrap();
 
         let body = &bytes[HEADER_LEN..];
-        if body.len() % DYNAMIC_ENTRY_LEN != 0 {
+        if !body.len().is_multiple_of(DYNAMIC_ENTRY_LEN) {
             return Err(PbsError::Protocol(
                 "dynamic index body is not a whole number of entries".into(),
             ));
         }
         let entries = body
-            .chunks_exact(DYNAMIC_ENTRY_LEN)
+            .as_chunks::<DYNAMIC_ENTRY_LEN>()
+            .0
+            .iter()
             .map(|e| {
                 let end = u64::from_le_bytes(e[0..8].try_into().unwrap());
                 let digest: [u8; DIGEST_LEN] = e[8..DYNAMIC_ENTRY_LEN].try_into().unwrap();

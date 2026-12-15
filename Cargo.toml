@@ -9,6 +9,7 @@
 #   src-tauri             the unprivileged Tauri desktop GUI (control / monitor)
 [workspace]
 resolver = "2"
+exclude = ["vendor/winauth"]
 default-members = ["crates/pbsgui-engine", "crates/pbsgui-web", "crates/pbsgui-cli"]
 members = [
     "crates/pbs-client",
@@ -27,8 +28,10 @@ version = "0.0.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["Sol1 <https://sol1.com.au>"]
-repository = "https://github.com/sol1/pbsgui"
-rust-version = "1.82"
+rust-version = "1.92"
+
+[patch.crates-io]
+winauth = { path = "vendor/winauth" }
 
 [workspace.dependencies]
 anyhow = "1"

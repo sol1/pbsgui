@@ -1251,9 +1251,9 @@ fn ensure_chain_reaches(
 
 /// Format a unix timestamp as a readable UTC instant for user-facing messages.
 fn fmt_unix(t: i64) -> String {
-    chrono::DateTime::from_timestamp(t, 0)
-        .map(|d| d.format("%Y-%m-%d %H:%M:%S UTC").to_string())
-        .unwrap_or_else(|| t.to_string())
+    jiff::Timestamp::from_second(t)
+        .map(|d| d.strftime("%Y-%m-%d %H:%M:%S UTC").to_string())
+        .unwrap_or_else(|_| t.to_string())
 }
 
 async fn restore_sql_to_file(
@@ -1451,9 +1451,9 @@ async fn write_export_file(path: &std::path::Path, bytes: Vec<u8>) -> anyhow::Re
 
 /// A UTC timestamp for a backup file name, e.g. `20260624T020000Z`.
 fn file_stamp(unix: i64) -> String {
-    chrono::DateTime::from_timestamp(unix, 0)
-        .map(|d| d.format("%Y%m%dT%H%M%SZ").to_string())
-        .unwrap_or_else(|| unix.to_string())
+    jiff::Timestamp::from_second(unix)
+        .map(|d| d.strftime("%Y%m%dT%H%M%SZ").to_string())
+        .unwrap_or_else(|_| unix.to_string())
 }
 
 /// Keep only filename-safe characters (so a database name is a valid file stem).
@@ -1494,9 +1494,9 @@ fn human_size(n: u64) -> String {
 /// Build the manual-restore steps text (CRLF, for Windows) accompanying an
 /// exported chain: the ordered `RESTORE DATABASE`/`RESTORE LOG` statements.
 fn build_restore_steps(database: &str, files: &[(String, bool)], target_unix: i64) -> String {
-    let target = chrono::DateTime::from_timestamp(target_unix, 0)
-        .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_else(|| target_unix.to_string());
+    let target = jiff::Timestamp::from_second(target_unix)
+        .map(|d| d.strftime("%Y-%m-%d %H:%M:%S").to_string())
+        .unwrap_or_else(|_| target_unix.to_string());
     let full = files
         .iter()
         .find(|(_, is_log)| !*is_log)

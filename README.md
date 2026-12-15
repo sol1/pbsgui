@@ -72,6 +72,7 @@ progress, and the roadmap.
 
 ## Requirements
 
+- Building from source requires **Rust 1.92 or newer** and the committed lockfile.
 - **Proxmox Backup Server 4.2 or newer** (older 3.x servers reject the backup at
   the protocol upgrade and are not supported).
 - **Windows x64**, including Windows Server Core, for the headless package. Use a
