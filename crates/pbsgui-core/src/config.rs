@@ -166,6 +166,7 @@ mod security_tests {
         let status = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-Command", r#"
 $ErrorActionPreference='Stop'
+$env:PSModulePath=@("$PSHOME\Modules","$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules") -join ';'
 foreach ($path in @($env:PBSGUI_ACL_TEST_ROOT, (Join-Path $env:PBSGUI_ACL_TEST_ROOT 'web.json'))) {
     $acl=Get-Acl -LiteralPath $path
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or -not $acl.AreAccessRulesProtected) { exit 1 }

@@ -14,6 +14,11 @@ param(
     [switch]$PlanOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 6) {
+    # Do not inherit PowerShell 7 (or user-writable) module overrides in an
+    # elevated Windows PowerShell child launched by the installer.
+    $env:PSModulePath=@("$PSHOME\Modules","$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules") -join ';'
+}
 Import-Module "$PSScriptRoot/PBSGui.Installer.psm1" -Force
 try {
     if ($LaunchInterface) {
