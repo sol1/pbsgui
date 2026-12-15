@@ -121,7 +121,7 @@ jobs:
       - name: Build headless applications
         env:
           RUSTFLAGS: '-C target-feature=+crt-static'
-        run: cargo build --locked -p pbsgui-engine -p pbsgui-web --release
+        run: cargo build --locked -p pbsgui-engine -p pbsgui-web -p pbsgui-cli --release
 
       - name: Sign headless applications
         # Tauri signs the app exe and installer via signCommand, but the sidecar
@@ -130,7 +130,7 @@ jobs:
         shell: pwsh
         working-directory: src-tauri
         run: |
-          foreach ($binary in @('pbsgui-engine', 'pbsgui-web', 'pbsgui-config')) {
+          foreach ($binary in @('pbsgui-engine', 'pbsgui-web', 'pbsgui-config', 'pbsgui-cli')) {
             ./sign-windows.ps1 "../target/release/$binary.exe"
             if ($LASTEXITCODE -ne 0) { throw "Signing $binary failed." }
           }
@@ -199,7 +199,7 @@ jobs:
               Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "signtool.exe not found for verification." }
           $binaries = @(Get-ChildItem dist\*.exe)
-          $binaries += Get-Item target/release/pbsgui-engine.exe, target/release/pbsgui-web.exe, target/release/pbsgui-config.exe
+          $binaries += Get-Item target/release/pbsgui-engine.exe, target/release/pbsgui-web.exe, target/release/pbsgui-config.exe, target/release/pbsgui-cli.exe
           foreach ($f in $binaries) {
               & $signtool.FullName verify /pa /v $f.FullName
               if ($LASTEXITCODE -ne 0) { throw "signature verification failed for $($f.Name)" }

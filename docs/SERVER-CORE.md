@@ -1,7 +1,7 @@
 # Web interface on Windows Server Core
 
 This fork adds a standalone web host and console configuration application. The
-default Cargo build produces the engine and web applications; Tauri remains an
+default Cargo build produces the engine, web and full CLI applications; Tauri remains an
 optional desktop client. The headless package needs no desktop shell, WebView2,
 IIS, Node.js or .NET runtime on the server. Use a browser on an administrator's
 workstation. Target: x64 Windows Server 2019/2022/2025, including Core installations.
@@ -24,6 +24,10 @@ once, configure the listener, and exit the menu to finish installation. The
 initial listener is `http://127.0.0.1:8079`, accessible only on the server.
 Configure HTTPS and a remote listener for administration from a workstation.
 
+For full backup management from a terminal, launch `pbsgui-cli.exe`. It provides
+guided menus and scriptable commands without the web listener. To install only the
+engine and CLI, use `Install-ServerCore.ps1 -CliOnly`. See [CLI.md](CLI.md).
+
 The services use LocalSystem. The web service depends on `pbsgui-engine`; stopping
 or restarting the web service does not stop scheduled backups. Updating the engine
 does stop it: perform package upgrades outside an active backup/restore window.
@@ -44,7 +48,7 @@ Settings are stored in `%ProgramData%\pbsgui\web.json`, protected by the existin
 SYSTEM/Administrators directory ACL. Run the console elevated. Only a SHA-256
 digest of the generated 256-bit access key is stored. `show` never prints that
 digest or key. Certificate private keys must also be readable only by SYSTEM and
-Administrators. Keep the package's three executables together.
+Administrators. Keep the full package's four executables together.
 
 Changes apply on web service restart. Key rotation plus restart revokes every
 existing browser session. Disabling the listener requires stopping or restarting
@@ -114,8 +118,8 @@ cargo test -p pbsgui-web
 node --test ui/tests/transport.test.cjs
 ```
 
-The ZIP contains only the engine, web host, console application, installation
-script, this guide and license. Frontend assets are embedded in `pbsgui-web.exe`.
+The ZIP contains the engine, web host, web configuration console, complete CLI,
+installation script, guides and license. Frontend assets are embedded in `pbsgui-web.exe`.
 A `.sha256` file accompanies the archive. Package builds link the Microsoft C
 runtime statically, so a separate Visual C++ Redistributable is not needed.
 `-SkipBuild` is for CI or a build already made with

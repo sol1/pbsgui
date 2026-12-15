@@ -33,9 +33,9 @@ jobs:
       - name: Browser transport tests
         run: node --test ui/tests/transport.test.cjs
       - name: Web lint
-        run: cargo clippy --locked -p pbsgui-web --all-targets -- -D warnings
+        run: cargo clippy --locked -p pbsgui-web -p pbsgui-cli --all-targets -- -D warnings
       - name: Web and core tests
-        run: cargo test --locked -p pbsgui-web -p pbsgui-core
+        run: cargo test --locked -p pbsgui-web -p pbsgui-cli -p pbsgui-core
       - name: IPC transport tests (Unix sockets)
         if: runner.os == 'Linux'
         run: cargo test --locked -p pbsgui-ipc
@@ -43,7 +43,7 @@ jobs:
         if: runner.os == 'Windows'
         env:
           RUSTFLAGS: '-C target-feature=+crt-static'
-        run: cargo build --locked --release -p pbsgui-engine -p pbsgui-web
+        run: cargo build --locked --release -p pbsgui-engine -p pbsgui-web -p pbsgui-cli
       - name: Package Server Core
         if: runner.os == 'Windows'
         shell: pwsh

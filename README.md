@@ -7,6 +7,11 @@ to manage the listener, HTTPS, administrator access key and web service. See
 [Server Core installation and configuration](docs/SERVER-CORE.md). The existing
 desktop client remains optional; headless builds do not require WebView2.
 
+For a complete terminal interface, launch **`pbsgui-cli.exe`** for guided menus,
+or use its `jobs`, `pbs`, `sql`, `snapshots`, `restore`, `keys`, `notifications`
+and `metrics` commands for scripts. It connects directly to the engine even when
+the web interface is stopped. See the [CLI guide](docs/CLI.md).
+
 **Back up Windows and Microsoft SQL Server to a
 [Proxmox Backup Server](https://www.proxmox.com/en/products/proxmox-backup-server)
 through a browser or the optional Windows desktop client, and restore to any point in time.**
@@ -128,6 +133,7 @@ See [SERVER-CORE.md](docs/SERVER-CORE.md) and [ARCHITECTURE.md](docs/ARCHITECTUR
 
 - [docs/](docs/README.md) - index, overview, why pbsgui exists, and the guides below.
 - [SERVER-CORE.md](docs/SERVER-CORE.md) - web interface, console configuration and headless package.
+- [CLI.md](docs/CLI.md) - complete terminal menus, scripting commands and secret handling.
 - [DEPLOYMENT.md](docs/DEPLOYMENT.md) - install and run in production.
 - [ALWAYS-ON.md](docs/ALWAYS-ON.md) - back up an Always On availability group.
 - [RELAY.md](docs/RELAY.md) - deploy relay mode (thin agent plus proxy).
