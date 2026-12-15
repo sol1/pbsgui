@@ -33,6 +33,12 @@ pub mod blob;
 pub mod chunker;
 pub mod crypt;
 pub mod error;
+
+/// Select one process-wide provider before constructing notification or relay TLS.
+/// An embedding application's existing provider is respected.
+pub fn install_tls_provider() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
 pub mod index;
 pub mod manifest;
 pub mod repository;

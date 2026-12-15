@@ -29,7 +29,7 @@ function Get-PBSGuiInstallPlan {
     foreach ($file in $files) {
         if (-not (Test-Path -LiteralPath (Join-Path $PayloadDirectory $file) -PathType Leaf)) { throw "Package is missing $file. Desktop/All require the unified Windows package; headless ZIPs support Web or Cli." }
     }
-    foreach ($guide in @('LICENSE','INSTALLATION.md','SERVER-CORE.md','CLI.md')) {
+    foreach ($guide in @('LICENSE','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md')) {
         if (Test-Path -LiteralPath (Join-Path $PayloadDirectory $guide)) { $files+=$guide }
     }
     [pscustomobject]@{ Components=$selected; Files=$files; PayloadDirectory=[IO.Path]::GetFullPath($PayloadDirectory); InstallDirectory=[IO.Path]::GetFullPath($InstallDirectory) }
@@ -88,7 +88,7 @@ function Add-PBSGuiPath {
         if ([Environment]::ExpandEnvironmentVariables($entry).TrimEnd('\','/') -ieq $Directory.TrimEnd('\','/')) { return $false }
     }
     Set-PBSGuiMachinePath ($current.TrimEnd(';')+';'+$Directory)
-    $env:Path=$env:Path.TrimEnd(';')+';'+$Directory
+    $env:PATH=$env:PATH.TrimEnd(';')+';'+$Directory
     Send-PBSGuiEnvironmentChange
     return $true
 }

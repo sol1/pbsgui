@@ -218,6 +218,12 @@ Section Install
           Abort "Unable to download WebView2. Use the offline installer."
         ${EndIf}
       !endif
+      nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\payload\Verify-WebViewInstaller.ps1" -Path "$PLUGINSDIR\webview-setup.exe"'
+      Pop $0
+      ${If} $0 != 0
+        SetErrorLevel 1
+        Abort "WebView2 installer signature verification failed."
+      ${EndIf}
       ExecWait '"$PLUGINSDIR\webview-setup.exe" /silent /install' $0
       ${If} $0 != 0
       ${AndIf} $0 != 3010
@@ -275,6 +281,7 @@ Section Uninstall
   Delete "$INSTDIR\PBSGui.Installer.psm1"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\INSTALLATION.md"
+  Delete "$INSTDIR\SECURITY-VALIDATION.md"
   Delete "$INSTDIR\SERVER-CORE.md"
   Delete "$INSTDIR\CLI.md"
   Delete "$INSTDIR\install-options.json"

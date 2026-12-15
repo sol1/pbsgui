@@ -32,6 +32,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $repoDir 'docs/SERVER-CORE.md') -Destination $packageDir -Force
     Copy-Item -LiteralPath (Join-Path $repoDir 'docs/CLI.md') -Destination $packageDir -Force
     Copy-Item -LiteralPath (Join-Path $repoDir 'docs/INSTALLATION.md') -Destination $packageDir -Force
+    Copy-Item -LiteralPath (Join-Path $repoDir 'docs/SECURITY-VALIDATION.md') -Destination $packageDir -Force
     Copy-Item -LiteralPath (Join-Path $repoDir 'scripts/Install-ServerCore.ps1') -Destination $packageDir -Force
     $archive = Join-Path $repoDir "dist/$packageName-$Version-windows-x64.zip"
     Compress-Archive -Path "$packageDir/*" -DestinationPath $archive -Force

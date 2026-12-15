@@ -107,11 +107,12 @@ enum ServiceAction {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    pbs_client::install_tls_provider();
     init_tracing();
     apply_worker_limit();
     match Cli::parse().command {
         Command::Serve { socket } => {
-            config::ensure_dirs();
+            config::ensure_dirs()?;
             let store = Arc::new(JobStore::load());
             tracing::info!(socket, "engine serving IPC");
             run_engine(store, &socket).await
@@ -223,8 +224,9 @@ mod config {
         })
         .clone()
     }
-    pub fn ensure_dirs() {
-        std::fs::create_dir_all(config_dir()).unwrap();
+    pub fn ensure_dirs() -> anyhow::Result<()> {
+        std::fs::create_dir_all(config_dir())?;
+        Ok(())
     }
 }
 #[cfg(test)]

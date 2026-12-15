@@ -257,7 +257,7 @@ fn parse_fingerprint(fp: &str) -> Result<[u8; 32]> {
 /// PBS trust model. Public so the engine's relay agent pins its proxy the same
 /// way this client pins PBS.
 pub fn tls_connector(fingerprint: &str) -> Result<TlsConnector> {
-    let provider = rustls::crypto::ring::default_provider();
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
     let algs = provider.signature_verification_algorithms;
     let verifier = PinnedVerifier {
         expected: parse_fingerprint(fingerprint)?,

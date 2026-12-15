@@ -39,6 +39,8 @@ are development builds rather than a published production release.
 - For SQL backup, TCP/IP enabled and the engine's SQL identity granted the
   `sysadmin` access required by VDI. Integrated authentication uses the service
   account, normally `NT AUTHORITY\SYSTEM`.
+- A SQL Server certificate matching the configured hostname and trusted by the
+  engine service identity; self-signed login certificates are not implicitly trusted.
 - For remote browser access, a matching PEM certificate/private key, DNS and an
   administration-subnet firewall rule.
 

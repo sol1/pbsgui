@@ -43,10 +43,11 @@ lettre = { version = "0.11", default-features = false, features = [
     "tokio1-rustls-tls",
 ] }
 # TDS client for SQL Server: identity/topology/database queries (the probe step)
-# and, later, issuing BACKUP ... TO VIRTUAL_DEVICE. rustls TLS to match pbs-client.
+# and issuing BACKUP ... TO VIRTUAL_DEVICE. Native TLS uses Windows Schannel,
+# avoiding Tiberius's obsolete rustls 0.21 dependency.
 tiberius = { version = "0.12", default-features = false, features = [
     "tds73",
-    "rustls",
+    "native-tls",
     "sql-browser-tokio",
 ] }
 # Adapts a tokio TcpStream to the futures-io traits tiberius expects.

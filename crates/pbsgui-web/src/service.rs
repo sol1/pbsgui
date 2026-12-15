@@ -174,7 +174,7 @@ fn run() -> anyhow::Result<()> {
     };
     let result = (|| -> anyhow::Result<()> {
         report(ServiceState::StartPending, 0)?;
-        pbsgui_core::config::ensure_dirs();
+        pbsgui_core::config::ensure_dirs()?;
         let config = Config::load(&config::default_path())?;
         let runtime = tokio::runtime::Runtime::new()?;
         runtime.block_on(async {

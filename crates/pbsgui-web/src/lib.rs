@@ -82,7 +82,7 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
     let custom_config = args.config.is_some();
     let path = args.config.unwrap_or_else(config::default_path);
     if !custom_config {
-        pbsgui_core::config::ensure_dirs();
+        pbsgui_core::config::ensure_dirs()?;
     }
     let command = args.command.unwrap_or(if config_console {
         Command::Configure

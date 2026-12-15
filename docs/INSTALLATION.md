@@ -13,6 +13,9 @@ Desktop needs Windows Desktop Experience and Microsoft Edge WebView2. It is
 unavailable on Windows Server Core. Web and CLI need neither WebView2 nor IIS.
 WebView2 is installed only for Desktop/All selections; the offline installer
 includes its runtime, while the online installer downloads it when needed.
+Both verify the runtime installer's trusted Microsoft Authenticode signature
+before running it. See [SECURITY-VALIDATION.md](SECURITY-VALIDATION.md) for scan
+results, remaining warnings and SQL certificate requirements.
 
 Run the installer elevated, select an interface, then choose the installation
 folder. Close the desktop application including its tray icon before upgrading,

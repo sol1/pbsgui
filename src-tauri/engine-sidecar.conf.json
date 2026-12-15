@@ -5,7 +5,9 @@
     "resources": {
       "../scripts/Install-PBSGui.ps1": "Install-PBSGui.ps1",
       "../scripts/PBSGui.Installer.psm1": "PBSGui.Installer.psm1",
+      "../scripts/Verify-WebViewInstaller.ps1": "Verify-WebViewInstaller.ps1",
       "../docs/INSTALLATION.md": "INSTALLATION.md",
+      "../docs/SECURITY-VALIDATION.md": "SECURITY-VALIDATION.md",
       "../docs/SERVER-CORE.md": "SERVER-CORE.md",
       "../docs/CLI.md": "CLI.md",
       "../LICENSE": "LICENSE"

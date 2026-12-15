@@ -37,6 +37,7 @@ The repository ignores `artifacts/`.
 | OFF-08 | Production IPC listener can exchange messages using its normal ACL | Temporary named pipes/Unix sockets |
 | OFF-09 | Missing package/live-target inputs return failure and emit failing JSON/JUnit, rather than false success | Local preflight only |
 | OFF-10 | Desktop/Web/CLI/All selection, upgrade guards, optional PATH and scoped firewall behavior | Temporary files, mocked machine APIs |
+| OFF-11 | Configuration owner/ACL protection applies to existing files and rejects junction traversal | Elevated Windows, isolated fixture directories |
 | PKG-01 | ZIP integrity, expected contents, executable startup, configuration and HTTP/TLS lifecycle work | Extracted package and disposable configuration |
 
 OFF-08 needs elevation on Windows because production named pipes permit SYSTEM

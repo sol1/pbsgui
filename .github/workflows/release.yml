@@ -30,13 +30,17 @@ jobs:
       SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
       SM_CODE_SIGNING_CERT_SHA1_HASH: ${{ vars.SM_CODE_SIGNING_CERT_SHA1_HASH }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Install NASM (needed to build ring)
-        uses: ilammy/setup-nasm@v1
+        uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1
       - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@^2
+        shell: pwsh
+        run: |
+          npm ci --prefix .github/tools --ignore-scripts
+          (Resolve-Path .github/tools/node_modules/.bin).Path | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Detect code-signing availability
         id: signing
@@ -56,6 +60,8 @@ jobs:
       - name: Set up DigiCert KeyLocker
         if: steps.signing.outputs.enabled == 'true'
         shell: pwsh
+        env:
+          SM_CLIENT_CERT_FILE_B64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
         run: |
           $ErrorActionPreference = 'Stop'
           # Decode the client-auth cert (mTLS to Software Trust Manager). Make it
@@ -63,7 +69,7 @@ jobs:
           # steps (GITHUB_ENV reaches subsequent steps only, not this one) - without
           # the process env var, certsync below has no client cert and cannot auth.
           $certPath = "$env:RUNNER_TEMP\cert.p12"
-          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String("${{ secrets.SM_CLIENT_CERT_FILE_B64 }}"))
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:SM_CLIENT_CERT_FILE_B64))
           $env:SM_CLIENT_CERT_FILE = $certPath
           "SM_CLIENT_CERT_FILE=$certPath" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           # Install the KeyLocker client tools (smctl + the signing KSP).
@@ -87,7 +93,7 @@ jobs:
           # mismatch here (renewed cert, wrong thumbprint) fails with a clear
           # message instead of a late signtool "No certificates were found".
           # Thumbprints and subjects are not secrets.
-          $want = "${{ vars.SM_CODE_SIGNING_CERT_SHA1_HASH }}"
+          $want = $env:SM_CODE_SIGNING_CERT_SHA1_HASH
           $signing = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My |
             Where-Object { $_.EnhancedKeyUsageList.FriendlyName -contains 'Code Signing' }
           $signing | ForEach-Object {
@@ -102,12 +108,12 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $fullver = "${{ github.ref_name }}".TrimStart('v')
+          $fullver = $env:GITHUB_REF_NAME.TrimStart('v')
           # The installer/product version must be a plain numeric semver, so drop
           # any prerelease suffix (0.3.0-rc.1 -> 0.3.0) for what Tauri/NSIS stamp.
           # The full tag still names the GitHub Release and the in-app build string.
           $numver = ($fullver -split '-')[0]
-          $short = "${{ github.sha }}".Substring(0, 7)
+          $short = $env:GITHUB_SHA.Substring(0, 7)
           "PBSGUI_VERSION=$numver"          | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_BUILD=$fullver ($short)"  | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           '{"version":"' + $numver + '"}'   | Out-File -FilePath build-version.json -Encoding ascii
@@ -137,7 +143,7 @@ jobs:
 
       - name: Package Server Core web interface
         shell: pwsh
-        run: ./scripts/build-server-core.ps1 -SkipBuild -Version '${{ github.ref_name }}'
+        run: ./scripts/build-server-core.ps1 -SkipBuild -Version $env:GITHUB_REF_NAME
 
       - name: Stage selectable interfaces as Tauri sidecars
         shell: pwsh
@@ -150,6 +156,7 @@ jobs:
       - name: Build app and NSIS installers (offline + online)
         env:
           RUSTFLAGS: '-C target-feature=+crt-static'
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
         # engine-sidecar.conf.json bundles the engine sidecar; build-version.json
         # stamps the version; a generated signing config (signCommand) is appended
         # only when signing is enabled. We build twice: the default bundles WebView2 (offline,
@@ -159,7 +166,7 @@ jobs:
         shell: pwsh
         run: |
           $configs = @('--config', 'src-tauri/engine-sidecar.conf.json', '--config', 'build-version.json')
-          if ('${{ steps.signing.outputs.enabled }}' -eq 'true') {
+          if ($env:SIGNING_ENABLED -eq 'true') {
             # Tauri runs bundle.windows.signCommand from the build cwd (the repo
             # root), not from src-tauri, so a relative script path is not found
             # ("failed to run powershell"). Generate the config with an ABSOLUTE
@@ -192,7 +199,7 @@ jobs:
 
       - name: Package unified Windows ZIP
         shell: pwsh
-        run: ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version '${{ github.ref_name }}'
+        run: ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version $env:GITHUB_REF_NAME
 
       - name: Verify the installers are signed
         # Confirm the published artifacts actually carry a valid Authenticode
@@ -213,7 +220,7 @@ jobs:
           }
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: pbsgui ${{ github.ref_name }}
           body_path: .github/RELEASE_NOTES.md

@@ -24,7 +24,8 @@ for %%b in (pbsgui-engine pbsgui-web pbsgui-config pbsgui-cli) do (
 
 REM engine-sidecar.conf.json adds the engine as a bundled sidecar (externalBin);
 REM build-version.json sets the version so the installer filename carries the SHA.
-tauri build --config src-tauri\engine-sidecar.conf.json --config build-version.json || exit /b 1
+call npm ci --prefix .github\tools --ignore-scripts || exit /b 1
+call .github\tools\node_modules\.bin\tauri.cmd build --config src-tauri\engine-sidecar.conf.json --config build-version.json || exit /b 1
 powershell -NoProfile -File scripts\build-server-core.ps1 -SkipBuild -IncludeDesktop || exit /b 1
 
 echo.

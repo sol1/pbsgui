@@ -28,7 +28,7 @@ if (-not $GenerateOnly) {
     if ($LASTEXITCODE -ne 0) { throw 'Could not update the wiki checkout without conflicts.' }
 } else { New-Item -ItemType Directory -Force -Path $WikiDirectory | Out-Null }
 
-$mapping=@{ 'INSTALLATION.md'='Installation-Choices'; 'SERVER-CORE.md'='Windows-Server-Core'; 'CLI.md'='CLI-Reference'; 'OPERATIONAL-TESTS.md'='Operational-Testing'; 'TESTING.md'='Manual-Integration-Checklist' }
+$mapping=@{ 'SECURITY-VALIDATION.md'='Security-Validation'; 'INSTALLATION.md'='Installation-Choices'; 'SERVER-CORE.md'='Windows-Server-Core'; 'CLI.md'='CLI-Reference'; 'OPERATIONAL-TESTS.md'='Operational-Testing'; 'TESTING.md'='Manual-Integration-Checklist' }
 $banner="> Applies to [$Branch]($repoBase/tree/$Branch). The fork's default branch may still contain the upstream desktop baseline.`n`n"
 foreach ($source in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'docs/wiki') -Filter '*.md') {
     $content=[IO.File]::ReadAllText($source.FullName).Replace('{{wiki}}',$wikiBase).Replace('{{repo}}',$repoBase).Replace('{{branch}}',$Branch)

@@ -20,7 +20,7 @@ sha2 = "0.10"
 crc32fast = "1.4"
 # Pure-Rust zstd (no C / zstd-sys): mature decoder + a usable encoder. Chunk
 # DataBlobs are compressed at a fast, low-ratio level matching PBS's own.
-ruzstd = "0.8"
+ruzstd = "0.9.1"
 hex = "0.4"
 uuid = { version = "1", features = ["v4"] }
 fastcdc = "3"
@@ -35,8 +35,8 @@ h2 = "0.4"
 http = "1"
 bytes = "1"
 percent-encoding = "2"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12", "logging"] }
 rustls-pki-types = "1"
 
 [dev-dependencies]

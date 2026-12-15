@@ -138,7 +138,7 @@ foreach ($enabled in @($true,$false)) {
 }
 # Exercise the real PATH and firewall helpers with machine APIs replaced.
 $module=New-TestModule
-$savedPath=$env:Path
+$savedPath=$env:PATH
 try {
     & $module {
         param($directory)
@@ -150,7 +150,7 @@ try {
         if (Add-PBSGuiPath ($directory.ToUpperInvariant()+'/')) { throw 'Duplicate PATH entry was added.' }
         if ($script:machinePath -ne ('C:\Windows;C:\Other;'+$directory)) { throw 'Unrelated PATH entries were changed.' }
     } (Join-Path $fixture 'path with spaces')
-} finally { $env:Path=$savedPath }
+} finally { $env:PATH=$savedPath }
 $passed++
 $firewallInstall=Join-Path $fixture 'firewall-install'
 $firewallData=Join-Path $fixture 'firewall-data'

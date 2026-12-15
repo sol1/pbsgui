@@ -326,7 +326,7 @@ pub(crate) async fn serve_with_ready(
     if !config.enabled {
         anyhow::bail!("web interface is disabled; enable it with pbsgui-config");
     }
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let listener = std::net::TcpListener::bind(config.listen)?;
     listener.set_nonblocking(true)?;
     let tls = match (&config.certificate, &config.private_key) {
