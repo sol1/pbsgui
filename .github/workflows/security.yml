@@ -35,12 +35,9 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           SEMGREP_SEND_METRICS: 'off'
-        run: >-
-          .scanner-venv/bin/semgrep scan --config p/default --config p/security-audit
-          --config p/rust --metrics=off --strict --severity WARNING --severity ERROR
-          --error --json --output artifacts/security/semgrep.json
-          --exclude artifacts --exclude target --exclude dist --exclude .scanner-venv
-          --exclude .github/workflows .
+        run: |
+          .scanner-venv/bin/semgrep scan --config p/default --config p/security-audit --config p/rust --metrics=off --strict --json --output artifacts/security/semgrep.json --exclude artifacts --exclude target --exclude dist --exclude .scanner-venv --exclude .github/workflows .
+          python3 .github/security/check-semgrep.py artifacts/security/semgrep.json
       - name: Workflow security analysis
         if: ${{ !cancelled() }}
         run: .scanner-venv/bin/zizmor --offline --min-severity medium --format json .github/workflows > artifacts/security/zizmor.json
