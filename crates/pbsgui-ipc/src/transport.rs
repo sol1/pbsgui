@@ -225,3 +225,38 @@ where
 {
     send_request_typed::<crate::Request, crate::Reply, F>(name, request, on_reply).await
 }
+
+/// A backpressured reply stream for network frontends. Returning false from
+/// `on_reply` closes this IPC connection when the browser disconnects. Ending a
+/// monitoring connection does not send a CancelJob request to the engine.
+pub async fn send_request_async<F, Fut>(
+    name: Name<'static>,
+    request: &crate::Request,
+    mut on_reply: F,
+) -> io::Result<()>
+where
+    F: FnMut(crate::Reply) -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let conn = Stream::connect(name).await?;
+    let (read_half, mut write_half) = tokio::io::split(conn);
+    let mut line = serde_json::to_vec(request).map_err(io::Error::other)?;
+    line.push(b'\n');
+    write_half.write_all(&line).await?;
+    write_half.flush().await?;
+    let mut reader = BufReader::new(read_half);
+    let mut buf = String::new();
+    loop {
+        buf.clear();
+        if reader.read_line(&mut buf).await? == 0 {
+            break;
+        }
+        let reply = serde_json::from_str::<crate::Reply>(buf.trim())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let terminal = reply.is_terminal();
+        if !on_reply(reply).await || terminal {
+            break;
+        }
+    }
+    Ok(())
+}

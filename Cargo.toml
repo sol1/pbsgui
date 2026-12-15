@@ -9,6 +9,7 @@
 #   src-tauri             the unprivileged Tauri desktop GUI (control / monitor)
 [workspace]
 resolver = "2"
+default-members = ["crates/pbsgui-engine", "crates/pbsgui-web"]
 members = [
     "crates/pbs-client",
     "crates/pbsgui-ipc",
@@ -16,6 +17,7 @@ members = [
     "crates/pbsgui-vss",
     "crates/pbsgui-engine",
     "crates/pbsgui-ad-engine",
+    "crates/pbsgui-web",
     "src-tauri",
 ]
 

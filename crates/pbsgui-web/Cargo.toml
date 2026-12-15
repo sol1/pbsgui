@@ -1,0 +1,44 @@
+[package]
+name = "pbsgui-web"
+description = "Headless web interface and console configuration for PBSGui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version = "1.85"
+
+[[bin]]
+name = "pbsgui-web"
+path = "src/main.rs"
+
+[[bin]]
+name = "pbsgui-config"
+path = "src/config_main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+pbsgui-core = { path = "../pbsgui-core" }
+pbsgui-ipc = { path = "../pbsgui-ipc" }
+axum = "0.8"
+axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-stream = "0.1"
+rand = "0.8"
+sha2 = "0.10"
+subtle = "2"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.7"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tempfile = "3"
+interprocess.workspace = true

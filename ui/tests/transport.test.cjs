@@ -1,0 +1,100 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+async function browser(responses = []) {
+  const handlers = {};
+  const elements = new Map();
+  const calls = [];
+  const context = {
+    module: { exports: {} }, TextDecoder, console,
+    window: { addEventListener: (event, handler) => { handlers[event] = handler; }, dispatchEvent() {} },
+    document: { getElementById(id) {
+      if (!elements.has(id)) elements.set(id, { classList: { remove() {}, add() {} }, focus() {}, value: "" });
+      return elements.get(id);
+    } },
+    fetch: async (url, options) => {
+      calls.push({ url, options });
+      if (calls.length === 1) return new Response('{"authenticated":true}');
+      const next = responses.shift();
+      if (!next) throw new Error("unexpected fetch");
+      return next;
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve("../transport.js"), "utf8"), context);
+  await handlers.DOMContentLoaded();
+  return { ...context.module.exports, calls };
+}
+
+function stream(chunks) {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream({ start(controller) {
+    for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+    controller.close();
+  } }), { headers: { "content-type": "application/x-ndjson" } });
+}
+
+test("converts only top-level argument names and rejects unknown commands", async () => {
+  const { requestFor } = await browser();
+  const nested = { source: { type: "files", change_detection: true }, destination: { server_id: "s" } };
+  const request = requestFor("save_job", { job: nested, onEvent: {} });
+  assert.equal(request.job, nested);
+  assert.equal(request.request, "save_job");
+  assert.equal("on_event" in request, false);
+  const restore = requestFor("restore_sql", { jobId: "job", targetConnectionId: "other", targetDatabase: "copy", point: { kind: "full", backup_time: 123 } });
+  assert.equal(restore.target_connection_id, "other");
+  assert.equal(restore.point.backup_time, 123);
+  assert.throws(() => requestFor("shell", {}), /Unsupported/);
+});
+
+test("web transport covers every desktop engine command", async () => {
+  const { requestFor } = await browser();
+  const rust = fs.readFileSync(require.resolve("../../src-tauri/src/lib.rs"), "utf8");
+  const commands = [...rust.matchAll(/#\[tauri::command\]\s*(?:async )?fn (\w+)/g)].map((m) => m[1]);
+  for (const name of commands.filter((c) => !["build_info", "engine_status", "engine_ping"].includes(c) && !c.startsWith("pick_"))) {
+    assert.equal(requestFor(name, {}).request, name);
+  }
+});
+
+test("preserves frontend reply shapes and surfaces engine failures", async () => {
+  const { resultFor } = await browser();
+  const settings = { email: { enabled: false } };
+  const view = resultFor({ reply: "notifications", settings, has_smtp_password: true, has_webhook_url: false });
+  assert.equal(view.settings, settings);
+  assert.equal(view.has_smtp_password, true);
+  assert.equal("reply" in view, false);
+  assert.equal(resultFor({ reply: "encryption_key", info: null }), null);
+  assert.throws(() => resultFor({ reply: "finished", success: false, message: "access denied" }), /access denied/);
+});
+
+test("streams split NDJSON replies to the existing progress channel", async () => {
+  const api = await browser([stream([
+    '{"reply":"accepted","job_id":"j"}\n{"reply":"pro',
+    'gress","fraction":0.5,"message":"halfway"}\n',
+    '{"reply":"finished","success":true,"message":"done"}\n',
+  ])]);
+  const replies = [];
+  await api.invoke("run_job", { id: "j", onEvent: { onmessage: (r) => replies.push(r) } });
+  assert.deepEqual(replies.map((r) => r.reply), ["accepted", "progress", "finished"]);
+  assert.equal(replies[1].fraction, 0.5);
+  const sent = JSON.parse(api.calls[1].options.body);
+  assert.deepEqual(sent, { request: "run_job", id: "j" });
+  assert.equal(api.calls[1].options.headers["X-PBSGui-Client"], "web");
+});
+
+test("does not treat a truncated stream as success or retry mutations", async () => {
+  const truncated = await browser([stream(['{"reply":"accepted","job_id":"j"}\n'])]);
+  await assert.rejects(truncated.invoke("run_job", { id: "j" }), /before completion/);
+  const expired = await browser([new Response('{"error":"expired"}', { status: 401 })]);
+  await assert.rejects(expired.invoke("delete_job", { id: "j" }), /expired/);
+  assert.equal(expired.calls.length, 2);
+});
+
+test("desktop transport keeps native Tauri commands", () => {
+  const invoke = () => {};
+  const context = { window: { __TAURI__: { core: { invoke, Channel: class {} } } } };
+  vm.runInNewContext(fs.readFileSync(require.resolve("../transport.js"), "utf8"), context);
+  assert.equal(context.window.pbsgui.invoke, invoke);
+  assert.equal(context.window.pbsgui.web, false);
+});

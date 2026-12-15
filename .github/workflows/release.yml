@@ -118,16 +118,26 @@ jobs:
           "prerelease=$pre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Version $fullver (numeric $numver, prerelease=$pre)"
 
-      - name: Build engine
-        run: cargo build -p pbsgui-engine --release
+      - name: Build headless applications
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: cargo build --locked -p pbsgui-engine -p pbsgui-web --release
 
-      - name: Sign engine
+      - name: Sign headless applications
         # Tauri signs the app exe and installer via signCommand, but the sidecar
         # engine exe is signed explicitly here before it is staged.
         if: steps.signing.outputs.enabled == 'true'
         shell: pwsh
         working-directory: src-tauri
-        run: ./sign-windows.ps1 ../target/release/pbsgui-engine.exe
+        run: |
+          foreach ($binary in @('pbsgui-engine', 'pbsgui-web', 'pbsgui-config')) {
+            ./sign-windows.ps1 "../target/release/$binary.exe"
+            if ($LASTEXITCODE -ne 0) { throw "Signing $binary failed." }
+          }
+
+      - name: Package Server Core web interface
+        shell: pwsh
+        run: ./scripts/build-server-core.ps1 -SkipBuild -Version '${{ github.ref_name }}'
 
       - name: Stage engine as a Tauri sidecar
         shell: pwsh
@@ -188,7 +198,9 @@ jobs:
           $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
               Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "signtool.exe not found for verification." }
-          foreach ($f in Get-ChildItem dist\*.exe) {
+          $binaries = @(Get-ChildItem dist\*.exe)
+          $binaries += Get-Item target/release/pbsgui-engine.exe, target/release/pbsgui-web.exe, target/release/pbsgui-config.exe
+          foreach ($f in $binaries) {
               & $signtool.FullName verify /pa /v $f.FullName
               if ($LASTEXITCODE -ne 0) { throw "signature verification failed for $($f.Name)" }
           }
@@ -203,5 +215,8 @@ jobs:
           # Mark a semver prerelease tag as a pre-release, so it is not flagged
           # "Latest" and the last stable release stays the default download.
           prerelease: ${{ steps.version.outputs.prerelease }}
-          files: dist/*.exe
+          files: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.sha256
           fail_on_unmatched_files: true

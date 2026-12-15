@@ -1,0 +1,59 @@
+name: Server Core web interface
+
+on:
+  push:
+    branches: [main, codex/development]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: headless-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Browser transport tests
+        run: node --test ui/tests/transport.test.cjs
+      - name: Web lint
+        run: cargo clippy --locked -p pbsgui-web --all-targets -- -D warnings
+      - name: Web and core tests
+        run: cargo test --locked -p pbsgui-web -p pbsgui-core
+      - name: IPC transport tests (Unix sockets)
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p pbsgui-ipc
+      - name: Build headless Windows binaries
+        if: runner.os == 'Windows'
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: cargo build --locked --release -p pbsgui-engine -p pbsgui-web
+      - name: Package Server Core
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build-server-core.ps1 -SkipBuild -Version "${{ github.sha }}"
+      - name: Upload Server Core package
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pbsgui-server-core-windows-x64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
