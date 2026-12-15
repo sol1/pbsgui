@@ -1,0 +1,14 @@
+**PBSGui documentation**
+
+- [Home]({{wiki}})
+- [Getting started]({{wiki}}/Getting-Started)
+- [Server Core / web configuration]({{wiki}}/Windows-Server-Core)
+- [Complete CLI]({{wiki}}/CLI-Reference)
+- [Backup and restore]({{wiki}}/Backup-and-Restore)
+- [Architecture]({{wiki}}/Architecture)
+- [Operational testing]({{wiki}}/Operational-Testing)
+- [Manual qualification]({{wiki}}/Manual-Integration-Checklist)
+- [Troubleshooting]({{wiki}}/Troubleshooting)
+- [Change history]({{wiki}}/Change-History)
+
+[Development source]({{repo}}/tree/{{branch}}) · [Build artifacts]({{repo}}/actions/workflows/headless.yml)

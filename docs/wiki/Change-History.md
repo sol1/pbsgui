@@ -1,0 +1,56 @@
+# Development change history
+
+These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
+This page describes implementation and test evidence, not a production deployment.
+
+| Commit | Change |
+| --- | --- |
+| [12b2774]({{repo}}/commit/12b2774) | Standalone web UI, authenticated sessions, HTTPS configuration console, web Windows service and headless package |
+| [9f82f06]({{repo}}/commit/9f82f06) | HTTP/2 authority validation for HTTPS browser access, including rejection of conflicting Host headers |
+| [b6be053]({{repo}}/commit/b6be053) | Complete interactive/scriptable CLI, JSON output, streamed progress, secret handling and CLI-only installation |
+| [33349e4]({{repo}}/commit/33349e4) | Operational runner, real-handler interoperability tests, native package tests, isolated test state, live recovery profiles and precise file change detection |
+
+## Operational evidence
+
+At commit `33349e4`, the local offline profile passed eight stages with no failures.
+Two checks were explicitly skipped: production pipe ACL round trips in the
+non-elevated shell, and live environment qualification. The native Windows package
+profile also passed, including HTTP/2/TLS authentication and restart behavior.
+The [matching GitHub Actions run]({{repo}}/actions/runs/49468953115) passed on both
+Windows and Linux and produced the Windows package and operational reports.
+
+Those reports do not claim a real Server Core installation, live PBS/SQL recovery,
+VSS, Always On failover, service reboot behavior or actual notification delivery
+was qualified. Use the [test catalog]({{wiki}}/Operational-Testing) and
+[manual checklist]({{wiki}}/Manual-Integration-Checklist) for that evidence.
+
+The new rapid-edit regression test demonstrated that the previous fingerprint
+rounded mtimes to seconds and missed same-size edits within one second. The fix
+retains filesystem timestamp precision, with the regression now passing.
+
+## Publication and builds
+
+The wiki is separate from the source repository. Source changes are on the
+development branch; the default branch may still show the upstream application.
+Use [successful development workflow runs]({{repo}}/actions/workflows/headless.yml)
+for the matching Server Core artifact, and inspect the operational report artifacts.
+
+The wiki's maintained templates and publisher are in
+[`docs/wiki`]({{repo}}/tree/{{branch}}/docs/wiki) and
+[`scripts/Publish-Wiki.ps1`]({{repo}}/blob/{{branch}}/scripts/Publish-Wiki.ps1).
+The publisher copies the full Server Core, CLI, operational testing and manual
+qualification guides from their maintained source documents and rewrites wiki links.
+
+To preview or publish subsequent documentation updates from a source checkout,
+use PowerShell 7+ and authenticated Git access:
+
+```powershell
+pwsh -File scripts/Publish-Wiki.ps1 -GenerateOnly -WikiDirectory artifacts/wiki-preview
+pwsh -File scripts/Publish-Wiki.ps1
+```
+
+The publisher clones the fork's separate wiki repository, updates the managed
+pages, commits and pushes them. It preserves unrelated pages. For a brand-new
+GitHub wiki, create its first Home page in the signed-in GitHub website before
+publishing. Edit maintained source documents/templates rather than generated
+wiki pages, so a later publication retains the changes.
