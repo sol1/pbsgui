@@ -115,6 +115,7 @@ jobs:
           $numver = ($fullver -split '-')[0]
           $short = $env:GITHUB_SHA.Substring(0, 7)
           "PBSGUI_VERSION=$numver"          | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PBSGUI_INSTALLER_VERSION=$fullver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_BUILD=$fullver ($short)"  | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           '{"version":"' + $numver + '"}'   | Out-File -FilePath build-version.json -Encoding ascii
           # A semver prerelease tag (containing a hyphen, e.g. v0.3.0-rc.1) is
@@ -184,17 +185,16 @@ jobs:
               Set-Content -Path 'src-tauri/signing.gen.conf.json' -Encoding ascii
             $configs += @('--config', 'src-tauri/signing.gen.conf.json')
           }
-          $nsis = 'target/release/bundle/nsis'
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           # 1) Full offline installer (bundles WebView2).
           tauri build @configs
-          $full = Get-ChildItem "$nsis/*-setup.exe" | Select-Object -First 1
-          Copy-Item $full.FullName "dist/$($full.Name)"
+          if ($LASTEXITCODE -ne 0) { throw 'Offline installer build failed.' }
+          ./scripts/Export-WindowsInstaller.ps1 -Version $env:PBSGUI_INSTALLER_VERSION -Variant Offline
           # 2) Small online installer (downloads WebView2 at install); same name in
           #    the bundle dir, so copy it out with an -online suffix.
           tauri build @configs --config src-tauri/webview-online.conf.json
-          $small = Get-ChildItem "$nsis/*-setup.exe" | Select-Object -First 1
-          Copy-Item $small.FullName ("dist/{0}-online{1}" -f $small.BaseName, $small.Extension)
+          if ($LASTEXITCODE -ne 0) { throw 'Online installer build failed.' }
+          ./scripts/Export-WindowsInstaller.ps1 -Version $env:PBSGUI_INSTALLER_VERSION -Variant Online
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Package unified Windows ZIP
@@ -249,7 +249,8 @@ jobs:
           # "Latest" and the last stable release stays the default download.
           prerelease: ${{ steps.version.outputs.prerelease }}
           files: |
-            dist/*.exe
+            dist/pbsgui_${{ env.PBSGUI_INSTALLER_VERSION }}_x64-setup.exe
+            dist/pbsgui_${{ env.PBSGUI_INSTALLER_VERSION }}_x64-setup-online.exe
             dist/*.zip
             dist/*.sha256
           fail_on_unmatched_files: true

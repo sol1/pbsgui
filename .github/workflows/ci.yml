@@ -65,6 +65,7 @@ jobs:
           $ver = "0.0.$env:GITHUB_RUN_NUMBER"
           "PBSGUI_SHORT=$short"        | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_VERSION=$ver"        | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PBSGUI_INSTALLER_VERSION=$ver-ci.$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT-g$short" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_BUILD=$ver ($short)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           '{"version":"' + $ver + '"}' | Out-File -FilePath build-version.json -Encoding ascii
       - name: Build engine and headless interfaces
@@ -83,26 +84,25 @@ jobs:
         # one (webview-online.conf.json -> downloads WebView2 at install).
         shell: pwsh
         run: |
-          $nsis = 'target/release/bundle/nsis'
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           tauri build --config src-tauri/engine-sidecar.conf.json --config build-version.json
-          $full = Get-ChildItem "$nsis/*-setup.exe" | Select-Object -First 1
-          Copy-Item $full.FullName "dist/$($full.Name)"
+          if ($LASTEXITCODE -ne 0) { throw 'Offline installer build failed.' }
+          ./scripts/Export-WindowsInstaller.ps1 -Version $env:PBSGUI_INSTALLER_VERSION -Variant Offline
           tauri build --config src-tauri/engine-sidecar.conf.json --config build-version.json --config src-tauri/webview-online.conf.json
-          $small = Get-ChildItem "$nsis/*-setup.exe" | Select-Object -First 1
-          Copy-Item $small.FullName ("dist/{0}-online{1}" -f $small.BaseName, $small.Extension)
+          if ($LASTEXITCODE -ne 0) { throw 'Online installer build failed.' }
+          ./scripts/Export-WindowsInstaller.ps1 -Version $env:PBSGUI_INSTALLER_VERSION -Variant Online
       # Signing is wired but gated on the DigiCert secrets (see release.yml); CI
       # builds are unsigned. Upload the two installers as SEPARATE artifacts so the
       # small online one (~5 MB) can be downloaded without the ~200 MB offline one.
       - name: Upload online installer (small)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: pbsgui-installer-online-${{ env.PBSGUI_VERSION }}-${{ env.PBSGUI_SHORT }}
+          name: pbsgui-installer-online-${{ env.PBSGUI_INSTALLER_VERSION }}
           path: dist/*-setup-online.exe
           if-no-files-found: error
       - name: Upload offline installer (full)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: pbsgui-installer-offline-${{ env.PBSGUI_VERSION }}-${{ env.PBSGUI_SHORT }}
+          name: pbsgui-installer-offline-${{ env.PBSGUI_INSTALLER_VERSION }}
           path: dist/*_x64-setup.exe
           if-no-files-found: error

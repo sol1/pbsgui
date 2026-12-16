@@ -36,7 +36,7 @@ The repository ignores `artifacts/`.
 | OFF-07 | Real engine handler, real HTTP host and actual CLI agree on persisted state | Test-only pipe, loopback, temporary stores |
 | OFF-08 | Production IPC listener can exchange messages using its normal ACL | Temporary named pipes/Unix sockets |
 | OFF-09 | Missing package/live-target inputs return failure and emit failing JSON/JUnit, rather than false success | Local preflight only |
-| OFF-10 | Component/upgrade guards, PATH/firewall choices, optional WinRM, uninstall/wipe, wrong-host and reparse rejection | Fixture files and mocked destructive APIs; elevated Windows uses a numeric SYSTEM task fixture without vault access |
+| OFF-10 | Full-version installer naming, component/upgrade guards, PATH/firewall choices, optional WinRM, uninstall/wipe, wrong-host and reparse rejection | Fixture files and mocked destructive APIs; elevated Windows uses a numeric SYSTEM task fixture without vault access |
 | OFF-11 | Configuration owner/ACL protection applies to existing files and rejects junction traversal | Elevated Windows, isolated fixture directories |
 | OFF-12 | Actual Windows Firewall rule creation, idempotent re-enable and foreign-owner refusal | Elevated disposable Windows; UUID-named temporary rule removed on completion |
 | PKG-01 | ZIP integrity, expected contents, executable startup, configuration and HTTP/TLS lifecycle work | Extracted package and disposable configuration |

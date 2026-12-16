@@ -64,7 +64,9 @@ jobs:
           }
           ./.github/tools/node_modules/.bin/tauri build --config src-tauri/engine-sidecar.conf.json --config src-tauri/webview-online.conf.json
           if ($LASTEXITCODE -ne 0) { throw 'Selectable installer build failed.' }
-          Copy-Item target/release/bundle/nsis/*-setup.exe dist/
+          $short=$env:GITHUB_SHA.Substring(0,7)
+          $base=(Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          ./scripts/Export-WindowsInstaller.ps1 -Version "$base-headless.$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT-g$short" -Variant Online
           ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version $env:GITHUB_SHA
       - name: Test native Windows package lifecycle and HTTPS
         if: runner.os == 'Windows'

@@ -191,3 +191,12 @@ fmt, clippy, and tests across the workspace, and a Windows job that builds the
 engine and the desktop app and produces the NSIS installer as an artifact. The
 Windows job is the first compile of the Windows-only modules, so push changes
 that touch them with that in mind.
+
+Release downloads use `pbsgui_<full-tag-version>_x64-setup.exe` and
+`pbsgui_<full-tag-version>_x64-setup-online.exe`, retaining the prerelease suffix
+and dropping only the tag's leading `v`. Numeric Windows product metadata is
+separate from this filename. `scripts/Export-WindowsInstaller.ps1` copies the
+signed installer bytes without alteration and refuses existing destinations or
+ambiguous NSIS output. CI filenames include the commit, run ID and attempt;
+the local batch build adds its commit and a UTC timestamp. Naming regressions
+run under OFF-10 in the offline operational profile.
