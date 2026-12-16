@@ -46,23 +46,24 @@ pub async fn check(
 
     let is_sysadmin =
         scalar_i32(&mut client, "SELECT IS_SRVROLEMEMBER('sysadmin')").await == Some(1);
-    if is_sysadmin {
-        checks.push(ok(
-            "sysadmin role",
-            "The connection is a sysadmin, which VDI backup requires.",
-        ));
+    let control = scalar_i32(
+        &mut client,
+        "SELECT HAS_PERMS_BY_NAME(NULL,'SERVER','CONTROL SERVER')",
+    )
+    .await
+        == Some(1);
+    if is_sysadmin || control {
+        checks.push(SqlCheck{
+            name:"Excessive SQL privileges".into(),status:CheckStatus::Warn,
+            detail:"This account has sysadmin or effective CONTROL SERVER. Routine native backups do not need server administration privileges.".into(),
+            hint:Some("Use Create required credentials to provision selected-database CONNECT/BACKUP DATABASE and optional BACKUP LOG permissions. Supply separate temporary elevated credentials for restores.".into()),
+        });
     } else {
-        let who = principal.as_deref().unwrap_or("your login");
-        checks.push(fail(
-            "sysadmin role",
-            "VDI backup requires the connecting login to be in the sysadmin server role.",
-            &format!(
-                "In SSMS, connected as an administrator, run: \
-                 ALTER SERVER ROLE sysadmin ADD MEMBER [{who}];"
-            ),
+        checks.push(ok(
+            "Runtime SQL privileges",
+            "No sysadmin membership or effective CONTROL SERVER detected. Use database-specific native backup readiness to check selected permissions and staging.",
         ));
     }
-
     checks
 }
 

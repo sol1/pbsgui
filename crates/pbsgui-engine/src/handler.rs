@@ -29,7 +29,103 @@ const SQL_BACKUP_TYPE: &str = "host";
 
 /// Handle one IPC request against the shared job store.
 pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Responder) {
+    if let Err(error) = protect_pending(&store, &request) {
+        let _ = responder
+            .send(&Reply::Error {
+                message: format!("{error:#}"),
+            })
+            .await;
+        return;
+    }
     match request {
+        Request::SqlProvisionPreview { plan, provision } => {
+            let result = crate::sql::provision::preview(&plan, &provision, false)
+                .await
+                .map(|view| Reply::SqlProvisionPreview { view });
+            let _ = responder
+                .send(&result.unwrap_or_else(|e| Reply::Error {
+                    message: format!("{e:#}"),
+                }))
+                .await;
+        }
+        Request::SqlProvisionApply {
+            plan,
+            provision,
+            preview_token,
+            confirmed,
+        } => {
+            let result = async {
+                connstore::sql_connections().ensure_writable()?;
+                let applied = crate::sql::provision::apply(
+                    &plan,
+                    &provision,
+                    &preview_token,
+                    confirmed,
+                    false,
+                )
+                .await?;
+                crate::sql::provision::save_applied(applied)
+            }
+            .await;
+            let _ = responder
+                .send(&result.unwrap_or_else(|e| Reply::Error {
+                    message: format!("{e:#}"),
+                }))
+                .await;
+        }
+        Request::CheckSqlBackup {
+            connection_id,
+            databases,
+        } => {
+            let result = async {
+                let connection = connstore::sql_connections()
+                    .get(&connection_id)
+                    .context("SQL connection not found")?;
+                let password = secrets::get(&connstore::sql_secret_key(&connection_id))?;
+                Ok::<_, anyhow::Error>(Reply::SqlChecks {
+                    checks: crate::sql::native::readiness(
+                        &connection,
+                        password.as_deref(),
+                        &databases,
+                    )
+                    .await,
+                })
+            }
+            .await;
+            let _ = responder
+                .send(&result.unwrap_or_else(|e| Reply::Error {
+                    message: format!("{e:#}"),
+                }))
+                .await;
+        }
+        Request::ListSqlPending => {
+            let result =
+                crate::sql::native::pending().map(|operations| Reply::SqlPending { operations });
+            let _ = responder
+                .send(&result.unwrap_or_else(|e| Reply::Error {
+                    message: format!("{e:#}"),
+                }))
+                .await;
+        }
+        Request::AuthStatus
+        | Request::AuthUnlock { .. }
+        | Request::AuthLogin { .. }
+        | Request::AuthBootstrap { .. }
+        | Request::Authenticated { .. }
+        | Request::AuthWhoami
+        | Request::AuthLogout
+        | Request::ListUsers
+        | Request::SaveUser { .. }
+        | Request::DeleteUser { .. }
+        | Request::ChangePassword { .. } => {
+            let _ = responder
+                .send(&Reply::Error {
+                    message:
+                        "Authentication requests must use the application authentication boundary"
+                            .into(),
+                })
+                .await;
+        }
         Request::Ping => {
             let _ = responder.send(&Reply::Pong).await;
         }
@@ -224,6 +320,7 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             let _ = responder.send(&reply).await;
         }
         Request::RestoreSql {
+            restore_credentials,
             job_id,
             database,
             target_database,
@@ -237,6 +334,7 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
                 target_database,
                 point,
                 target_connection_id,
+                restore_credentials,
                 responder,
             )
             .await;
@@ -456,6 +554,48 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
                 .await;
         }
     }
+}
+
+// A staged log may be the only remaining copy of part of the restore chain.
+// Keep its destination, encryption key and source profile stable until commit.
+fn protect_pending(store: &JobStore, request: &Request) -> anyhow::Result<()> {
+    use crate::sql::native;
+    let blocked = match request {
+        Request::SaveJob { job } if native::has_pending_job(&job.id)? => {
+            let old = store
+                .get(&job.id)
+                .context("Pending SQL backup has no job record")?;
+            let mut before = serde_json::to_value(old)?;
+            let mut after = serde_json::to_value(job)?;
+            for field in ["name", "schedule", "enabled"] {
+                before.as_object_mut().unwrap().remove(field);
+                after.as_object_mut().unwrap().remove(field);
+            }
+            before != after
+        }
+        Request::DeleteJob { id } => native::has_pending_job(id)?,
+        Request::GenerateEncryptionKey { job_id }
+        | Request::ImportEncryptionKey { job_id, .. }
+        | Request::ClearEncryptionKey { job_id } => native::has_pending_job(job_id)?,
+        Request::DeleteSqlConnection { id } => native::pending()?
+            .iter()
+            .any(|p| p["connection_id"].as_str() == Some(id)),
+        Request::SaveSqlConnection { connection, .. } => native::pending()?
+            .iter()
+            .any(|p| p["connection_id"].as_str() == Some(&connection.id)),
+        Request::SqlProvisionApply { plan, .. } => native::pending()?
+            .iter()
+            .any(|p| p["connection_id"].as_str() == Some(&plan.connection.id)),
+        Request::DeletePbsServer { id } => native::has_pending_pbs(id)?,
+        Request::SavePbsServer { server, .. } if native::has_pending_pbs(&server.id)? => {
+            connstore::pbs_servers()
+                .get(&server.id)
+                .is_none_or(|old| old.repository != server.repository)
+        }
+        _ => false,
+    };
+    anyhow::ensure!(!blocked, "A SQL backup is pending. Retry its job until upload and cleanup succeed before changing its source, destination or encryption key. Use sql pending to inspect recovery state.");
+    Ok(())
 }
 
 /// Wrap a generate/import result (which always yields a key) into a reply.
@@ -792,6 +932,7 @@ async fn restore_sql(
     target_database: String,
     point: SqlRestorePoint,
     target_connection_id: Option<String>,
+    restore_credentials: Option<pbsgui_ipc::SqlTemporaryCredentials>,
     mut responder: Responder,
 ) {
     let _ = responder
@@ -806,6 +947,7 @@ async fn restore_sql(
         &target_database,
         point,
         target_connection_id.as_deref(),
+        restore_credentials,
         &mut responder,
     )
     .await;
@@ -829,9 +971,12 @@ async fn run_restore_sql(
     target_database: &str,
     point: SqlRestorePoint,
     target_connection_id: Option<&str>,
+    restore_credentials: Option<pbsgui_ipc::SqlTemporaryCredentials>,
     responder: &mut Responder,
 ) -> anyhow::Result<String> {
     let mut ctx = sql_job_pbs(store, job_id)?;
+    let credentials=restore_credentials.context("Separate temporary elevated SQL restore credentials are required; the backup login will not be reused")?;
+    anyhow::ensure!(!matches!(credentials.auth,SqlAuth::Integrated),"Supply explicit SQL or Windows restore credentials; the engine service identity is not an elevated restore credential");
     // Restore into a different instance: swap the SQL side of the context for the
     // chosen saved connection (its secret from the credential store), keeping the
     // PBS source (repo, backup id, encryption key) from the job. Cross-instance is
@@ -842,11 +987,9 @@ async fn run_restore_sql(
         let target = connstore::sql_connections()
             .get(tid)
             .ok_or_else(|| anyhow::anyhow!("no such target SQL connection: {tid}"))?;
-        let target_password = secrets::get(&connstore::sql_secret_key(tid))?;
         cross_instance =
             !target.server.eq_ignore_ascii_case(&ctx.conn.server) || target.port != ctx.conn.port;
         if cross_instance {
-            preflight_restore_target(&target, target_password.as_deref()).await?;
             let _ = responder
                 .send(&Reply::Log {
                     line: format!("restoring into {} (a different instance)", target.server),
@@ -854,8 +997,10 @@ async fn run_restore_sql(
                 .await;
         }
         ctx.conn = target;
-        ctx.password = target_password;
     }
+    ctx.conn.auth = credentials.auth;
+    ctx.password = credentials.password;
+    preflight_restore_target(&ctx.conn, ctx.password.as_deref()).await?;
     match point {
         SqlRestorePoint::Full { backup_time } => {
             run_restore_full(

@@ -7,16 +7,19 @@
 //! dependencies.
 
 pub mod protocol;
+pub mod provision_helper;
 pub mod transport;
+pub use pbsgui_core::accounts;
 
+pub use pbsgui_core::accounts::{Role as UserRole, User as LocalUser};
 pub use protocol::{
     CertificatePreview, CheckStatus, DestCredentials, EmailSecurity, EmailSettings,
     EncryptionKeyInfo, FileInfo, Job, JobDestination, JobSource, MetricsMode, MetricsSettings,
     NotificationSettings, NotifyChannel, PbsServer, PbsSetup, RelayAgentInfo, Reply, Request,
     RunningJob, Schedule, SnapshotInfo, SqlAuth, SqlAuthMode, SqlBackupType, SqlCertificatePreview,
     SqlCertificateTrust, SqlCheck, SqlConnection, SqlDatabase, SqlDiscoverySource, SqlFullPoint,
-    SqlInstance, SqlProbe, SqlProtection, SqlRestorePoint, SqlRestoreWindow, SqlTopology,
-    WebhookSettings,
+    SqlInstance, SqlProbe, SqlProtection, SqlProvisionPlan, SqlReplica, SqlRestorePoint,
+    SqlRestoreWindow, SqlStaging, SqlTemporaryCredentials, SqlTopology, WebhookSettings,
 };
 pub use transport::{
     send_request, send_request_typed, serve, serve_typed, socket_name, ErrorReply, Responder,

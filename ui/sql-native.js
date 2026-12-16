@@ -1,0 +1,139 @@
+// Native backup staging and scoped credential setup, shared by web and desktop.
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const invoke = (...args) => window.pbsgui.invoke(...args);
+  const native = !!window.__TAURI__?.core;
+  let replicas = [], preview = null, revision = 0, savedId = null;
+  const section = document.createElement("fieldset");
+  section.id = "sql-native";
+  section.innerHTML = `<legend>Native SQL backup setup</legend>
+    <p>Backups use a protected staging folder. For agent-free Always On, SQL replicas write to a UNC share on this engine host. Replica endpoints belong to this connection.</p>
+    <label><input id="sqln-enabled" type="checkbox"> Configure native backup staging</label>
+    <div id="sqln-fields" class="hidden">
+      <label>SQL-visible staging folder<input id="sqln-sqlpath" placeholder="\\\\DB01\\PBSGuiSqlStaging$"></label>
+      <label>Engine-readable local folder<input id="sqln-readpath" placeholder="C:\\PBSGuiSqlStaging"></label>
+      <label>SQL service identities allowed to write (one per line)<textarea id="sqln-writers" placeholder="DOMAIN\\DB02$"></textarea></label>
+      <p>Remote virtual service accounts use the SQL host computer account on the share. Use the actual domain SQL service account when one is configured.</p>
+      <label>Backup databases (one per line)<textarea id="sqln-databases"></textarea></label>
+      <label><input id="sqln-log" type="checkbox"> Grant transaction-log backup capability</label>
+      <label><input id="sqln-follow" type="checkbox" checked> Follow the current Always On primary / eligible backup replica</label>
+      <div id="sqln-replicas"></div>
+      <button id="sqln-add-replica" type="button">Add replica endpoint</button>
+      <button id="sqln-readiness" type="button">Check saved backup readiness</button>
+      <button id="sqln-pending" type="button">Show pending uploads</button>
+      <details><summary>Create required credentials</summary>
+        <p>Create a new database-scoped backup account. Existing accounts are never overwritten or adopted. Provisioning credentials are temporary.</p>
+        <label>New backup login<input id="sqln-login" value="pbsBackupUser"></label>
+        <label>Runtime account type<select id="sqln-runtime"><option value="sql_login">Generate a SQL login and password (mixed mode)</option><option value="windows_account">Map an existing dedicated Windows account</option></select></label>
+        <label id="sqln-runtime-label" class="hidden">Existing Windows account<input id="sqln-windows" placeholder="DOMAIN\\pbsBackupUser">Runtime password<input id="sqln-runtime-pass" type="password" autocomplete="off"></label>
+        <label>Provision as<select id="sqln-admin-kind"><option value="sql_login">Temporary SQL administrator</option><option value="windows_account">Temporary Windows administrator</option></select></label>
+        <label id="sqln-admin-label">Temporary administrator username<input id="sqln-admin-user" autocomplete="off">Temporary administrator password<input id="sqln-admin-pass" type="password" autocomplete="off"></label>
+        <button id="sqln-load" type="button">Read identity and databases</button>
+        <div id="sqln-dbchoices"></div>
+        <button id="sqln-preview" type="button">Preview credential creation and grants</button>
+        <p>Review discovered replica ports and certificates before previewing again. Each endpoint is separate from the anchor certificate.</p>
+        <label><input id="sqln-confirm" type="checkbox"> I reviewed the SQL grants, replica endpoints and staging permissions. Create this new account.</label>
+        <button id="sqln-apply" type="button" disabled>Create required credentials</button>
+        <button id="sqln-clear" type="button">Clear temporary credentials</button>
+      </details>
+      <pre id="sqln-output" role="status" style="white-space:pre-wrap"></pre>
+    </div>`;
+  $("sqlc-form").insertBefore(section, $("sqlc-checks"));
+  if (native) {
+    const opt = new Option("Current Windows user (invoking desktop user)", "integrated");
+    $("sqln-admin-kind").prepend(opt); $("sqln-admin-kind").value = "integrated";
+  }
+  const lines = id => $(id).value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const output = value => { $("sqln-output").textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2); };
+  function invalidate() { revision++; preview = null; $("sqln-confirm").checked = false; $("sqln-apply").disabled = true; }
+  function temporary() {
+    const kind = $("sqln-admin-kind").value;
+    if (kind === "integrated") return {auth:{kind},password:null};
+    if (!native && location.protocol !== "https:") throw new Error("Enable TLS in Settings before sending SQL provisioning credentials from the browser.");
+    const username = $("sqln-admin-user").value.trim(), password = $("sqln-admin-pass").value;
+    if (!username || !password) throw new Error("Enter temporary provisioning credentials. They will not be saved.");
+    return {auth:{kind,username},password};
+  }
+  function fields() {
+    const staging = $("sqln-enabled").checked ? {
+      sql_path:$("sqln-sqlpath").value.trim(), read_path:$("sqln-readpath").value.trim(),
+      databases:lines("sqln-databases"), log_backups:$("sqln-log").checked,
+      follow_primary:$("sqln-follow").checked, writer_identities:lines("sqln-writers"),
+    } : null;
+    return {staging,replicas:replicas.map(({server,port,trust_server_certificate,relay_agent}) => ({server,port,trust_server_certificate,relay_agent:relay_agent||null}))};
+  }
+  function plan(discover = false) {
+    const connection = gatherSqlConnForm(true).connection;
+    if (!connection.staging) throw new Error("Enable native staging and enter both paths first.");
+    const windows = $("sqln-runtime").value === "windows_account";
+    return {connection,login_name:$("sqln-login").value.trim() || "pbsBackupUser",databases:discover?[]:connection.staging.databases,
+      log_backups:connection.staging.log_backups,windows_account:windows?$("sqln-windows").value.trim():null,
+      windows_password:windows?$("sqln-runtime-pass").value:null,windows_integrated:false};
+  }
+  function renderReplicas() {
+    const list = $("sqln-replicas"); list.replaceChildren();
+    replicas.forEach((replica,index) => {
+      const panel = document.createElement("fieldset");
+      const legend = document.createElement("legend"); legend.textContent = `Replica ${index+1}`; panel.append(legend);
+      for (const [name,key,type] of [["Server","server","text"],["Port","port","number"],["Relay agent (optional; blank for UNC)","relay_agent","text"]]) {
+        const label=document.createElement("label"),input=document.createElement("input");label.textContent=name;input.type=type;input.value=replica[key]??"";
+        if(type==="number"){input.min="1";input.max="65535";}
+        input.oninput=()=>{replica[key]=type==="number"?(input.value?Number(input.value):null):input.value.trim();replica.trust_server_certificate=null;invalidate();};label.append(input);panel.append(label);
+      }
+      const cert=document.createElement("pre");cert.style.whiteSpace="pre-wrap";cert.textContent=replica.trust_server_certificate?`Accepted SHA-256: ${replica.trust_server_certificate.sha256}`:"Using normal certificate validation. Preview to accept a self-signed/invalid certificate.";
+      const button=document.createElement("button");button.type="button";button.textContent="Preview certificate";
+      button.onclick=async()=>{const server=replica.server,port=replica.port;try{
+        const value=await invoke("preview_sql_certificate",{server,port});
+        if(server!==replica.server||port!==replica.port)return;
+        cert.textContent=JSON.stringify(value,null,2);
+        const accept=document.createElement("button");accept.type="button";accept.textContent="Accept this exact certificate";
+        accept.onclick=()=>{if(server!==replica.server||port!==replica.port)return;replica.trust_server_certificate={sha256:value.sha256};invalidate();renderReplicas();};panel.append(accept);
+      }catch(e){cert.textContent=String(e);}};
+      const remove=document.createElement("button");remove.type="button";remove.textContent="Remove endpoint";remove.onclick=()=>{replicas.splice(index,1);invalidate();renderReplicas();};panel.append(button,remove,cert);list.append(panel);
+    });
+  }
+  async function work(task) { try {await task();} catch(e) {output(String(e));} }
+  async function review(discover) {
+    invalidate(); const generation=revision;
+    output("Reading SQL identity and effective provisioning permissions…");
+    const view=await invoke("sql_provision_preview",{plan:plan(discover),provision:temporary()});
+    if(generation!==revision)return;
+    for(const found of view.unreviewed_replicas||[]) if(!replicas.some(r=>r.server.toLowerCase()===found.server.toLowerCase())) replicas.push(found);
+    renderReplicas();
+    if(discover){
+      const selected=new Set(lines("sqln-databases")); const area=$("sqln-dbchoices");area.replaceChildren();
+      for(const db of view.available_databases||[]){const label=document.createElement("label"),input=document.createElement("input");input.type="checkbox";input.checked=selected.has(db);input.onchange=()=>{const values=new Set(lines("sqln-databases"));input.checked?values.add(db):values.delete(db);$("sqln-databases").value=[...values].join("\n");invalidate();};label.append(input,document.createTextNode(db));area.append(label);}
+    }
+    output(view); preview=view.can_apply?{token:view.preview_token,plan:plan(false),revision}:null;
+  }
+  section.addEventListener("input", event=>{if(event.target.id!=="sqln-confirm")invalidate();});
+  for(const id of ["sqlc-server","sqlc-port","sqlc-name","sqlc-trust"])$(id).addEventListener("input",invalidate);
+  $("sqln-enabled").onchange=()=>$("sqln-fields").classList.toggle("hidden",!$("sqln-enabled").checked);
+  $("sqln-runtime").onchange=()=>$("sqln-runtime-label").classList.toggle("hidden",$("sqln-runtime").value!=="windows_account");
+  $("sqln-admin-kind").onchange=()=>$("sqln-admin-label").classList.toggle("hidden",$("sqln-admin-kind").value==="integrated");
+  $("sqln-admin-kind").onchange();
+  $("sqln-add-replica").onclick=()=>{replicas.push({server:"",port:1433,trust_server_certificate:null});invalidate();renderReplicas();};
+  $("sqln-load").onclick=()=>work(()=>review(true));
+  $("sqln-preview").onclick=()=>work(()=>review(false));
+  $("sqln-confirm").onchange=()=>$("sqln-apply").disabled=!$("sqln-confirm").checked||!preview;
+  function clear(){invalidate();for(const id of ["sqln-admin-pass","sqln-runtime-pass"])$(id).value="";}
+  $("sqln-clear").onclick=()=>{clear();output("Temporary credentials cleared.");};
+  $("sqln-apply").onclick=()=>work(async()=>{
+    if(!preview||preview.revision!==revision||!$("sqln-confirm").checked)throw new Error("Preview again and confirm the changes.");
+    $("sqln-apply").disabled=true;
+    try{
+      const result=await invoke("sql_provision_apply",{plan:preview.plan,provision:temporary(),previewToken:preview.token,confirmed:true});
+      clear();openSqlConnForm(result.connection);await loadSqlConnections();output(result.message);
+    }finally{clear();}
+  });
+  $("sqln-readiness").onclick=()=>work(async()=>{if(!savedId)throw new Error("Save this connection first.");output(await invoke("check_sql_backup",{connectionId:savedId,databases:lines("sqln-databases")}));});
+  $("sqln-pending").onclick=()=>work(async()=>output(await invoke("list_sql_pending")));
+  window.SqlNative={fields,clear,open(connection){clear();savedId=connection?.id||null;const stage=connection?.staging;
+    $("sqln-enabled").checked=!!stage;$("sqln-fields").classList.toggle("hidden",!stage);
+    for(const [id,key] of [["sqln-sqlpath","sql_path"],["sqln-readpath","read_path"]])$(id).value=stage?.[key]||"";
+    $("sqln-writers").value=(stage?.writer_identities||[]).join("\n");$("sqln-databases").value=(stage?.databases||[]).join("\n");
+    $("sqln-log").checked=!!stage?.log_backups;$("sqln-follow").checked=stage?.follow_primary??true;
+    replicas=structuredClone(connection?.replicas||[]);renderReplicas();output("");$("sqln-dbchoices").replaceChildren();
+  }};
+})();

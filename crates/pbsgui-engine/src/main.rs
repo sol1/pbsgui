@@ -11,6 +11,7 @@
 //!     scheduled backups run unattended whether or not the GUI is open.
 
 mod archive;
+mod auth;
 mod backup;
 mod changedet;
 mod connstore;
@@ -54,6 +55,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Internal stdin/stdout provisioning helper, preserving the invoking OS identity.
+    SqlProvision {
+        #[arg(long,default_value=pbsgui_ipc::DEFAULT_SOCKET)]
+        socket: String,
+    },
     /// Run the engine in the foreground (for development).
     Serve {
         /// Socket base name the GUI connects to.
@@ -80,6 +86,13 @@ enum Command {
 
 #[derive(Subcommand)]
 enum RelayAction {
+    /// Configure this agent's protected native SQL staging folder locally.
+    Staging {
+        #[arg(long)]
+        directory: String,
+        #[arg(long, required = true)]
+        writer: Vec<String>,
+    },
     /// On the proxy: configure an agent name, generate its token, and print
     /// the matching `relay join` command for the SQL host.
     AddAgent { name: String },
@@ -121,6 +134,7 @@ async fn main() -> anyhow::Result<()> {
         apply_worker_limit();
     }
     match command {
+        Command::SqlProvision { socket } => sql::provision_cli::run(&socket).await,
         Command::Serve { socket } => {
             config::ensure_dirs()?;
             let store = Arc::new(JobStore::load());
@@ -130,6 +144,9 @@ async fn main() -> anyhow::Result<()> {
         Command::Service { action } => run_service(action),
         Command::PortAccess(options) => port_access::execute(options).await,
         Command::Relay { action } => match action {
+            RelayAction::Staging { directory, writer } => {
+                relay::staging::configure(directory, writer)
+            }
             RelayAction::AddAgent { name } => relay::setup::cli_add_agent(&name),
             RelayAction::Join {
                 proxy,
@@ -153,6 +170,7 @@ async fn main() -> anyhow::Result<()> {
 
 /// Run the scheduler and the IPC server until the process stops.
 pub(crate) async fn run_engine(store: Arc<JobStore>, socket: &str) -> anyhow::Result<()> {
+    let auth = auth::Auth::machine()?;
     let scheduler_store = store.clone();
     tokio::spawn(async move { scheduler::run(scheduler_store).await });
 
@@ -172,7 +190,8 @@ pub(crate) async fn run_engine(store: Arc<JobStore>, socket: &str) -> anyhow::Re
     let name = pbsgui_ipc::socket_name(socket)?;
     pbsgui_ipc::serve(name, move |request, responder| {
         let store = store.clone();
-        async move { handler::handle(store, request, responder).await }
+        let auth = auth.clone();
+        async move { auth.handle(store, request, responder).await }
     })
     .await?;
     Ok(())

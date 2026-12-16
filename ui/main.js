@@ -1496,8 +1496,10 @@ async function promptRestoreTarget(database, defaultName) {
   const modal = el("rtarget-modal");
   modal.classList.remove("hidden");
   return new Promise((resolve) => {
+    el("rtarget-user").value=""; el("rtarget-pass").value="";
     const done = (result) => {
       modal.classList.add("hidden");
+      el("rtarget-pass").value="";
       el("rtarget-ok").onclick = null;
       el("rtarget-cancel").onclick = null;
       resolve(result);
@@ -1505,7 +1507,9 @@ async function promptRestoreTarget(database, defaultName) {
     el("rtarget-ok").onclick = () => {
       const targetDatabase = el("rtarget-name").value.trim();
       if (!targetDatabase) return alert("Enter a database name to restore as.");
-      done({ targetDatabase, targetConnectionId: sel.value });
+      const username=el("rtarget-user").value.trim(), password=el("rtarget-pass").value;
+      if(!username || !password) return alert("Enter separate temporary SQL restore administrator credentials.");
+      done({ targetDatabase, targetConnectionId: sel.value, restoreCredentials:{auth:{kind:el("rtarget-auth").value,username},password} });
     };
     el("rtarget-cancel").onclick = () => done(null);
   });
@@ -1522,6 +1526,7 @@ async function restoreSqlFull(jobId, database, backupTime) {
     targetDatabase: t.targetDatabase,
     point: { kind: "full", backup_time: backupTime },
     targetConnectionId: t.targetConnectionId || undefined,
+    restoreCredentials: t.restoreCredentials,
   });
 }
 
@@ -1613,6 +1618,7 @@ async function restoreSqlPit(jobId, database, unixTime) {
     targetDatabase: t.targetDatabase,
     point: { kind: "point_in_time", unix_time: unixTime },
     targetConnectionId: t.targetConnectionId || undefined,
+    restoreCredentials: t.restoreCredentials,
   });
 }
 
@@ -1728,6 +1734,7 @@ function renderSqlDatabases(databases) {
 
 // The saved connection being edited, or null when adding a new one.
 let editingSqlConn = null;
+let sqlFormId = null;
 let sqlCertAccepted = null;
 let sqlCertPreview = null;
 let sqlCertGeneration = 0;
@@ -1806,6 +1813,7 @@ function needsPassword(kind) {
 // (optionally prefilled from a discovered instance).
 function openSqlConnForm(conn, prefill) {
   editingSqlConn = conn || null;
+  sqlFormId = conn?.id || createId();
   const src = conn || prefill || {};
   el("sqlc-title").textContent = conn ? `Edit "${conn.name}"` : "Add a SQL connection";
   el("sqlc-name").value = src.name || src.server || "";
@@ -1824,6 +1832,7 @@ function openSqlConnForm(conn, prefill) {
   el("sqlc-cert-details").innerHTML = "";
   renderSqlCertificate();
   updateSqlAuthFields();
+  window.SqlNative.open(conn);
   el("sqlc-form").classList.remove("hidden");
   el("sqlc-form").scrollIntoView({ behavior: "smooth", block: "start" });
   el("sqlc-name").focus();
@@ -1832,6 +1841,7 @@ function openSqlConnForm(conn, prefill) {
 function closeSqlConnForm() {
   sqlCertGeneration++;
   editingSqlConn = null;
+  window.SqlNative.clear();
   el("sqlc-form").classList.add("hidden");
   el("sqlc-pass").value = "";
 }
@@ -1853,7 +1863,7 @@ function updateSqlAuthFields() {
 }
 
 // Read the form into { connection, secret }, or throw a message to show.
-function gatherSqlConnForm() {
+function gatherSqlConnForm(provisioning = false) {
   const name = el("sqlc-name").value.trim();
   const server = el("sqlc-server").value.trim();
   if (!name || !server) throw "Enter a name and a server.";
@@ -1863,7 +1873,7 @@ function gatherSqlConnForm() {
   const kind = el("sqlc-auth").value;
   let auth = { kind };
   let secret = null;
-  if (needsPassword(kind)) {
+  if (needsPassword(kind) && !provisioning) {
     const username = el("sqlc-user").value.trim();
     if (!username) throw "Enter a username.";
     auth = { kind, username };
@@ -1871,11 +1881,12 @@ function gatherSqlConnForm() {
     if (!secret && !sqlPasswordStored()) throw "Enter a password.";
   }
   const connection = {
-    id: editingSqlConn?.id || createId(),
+    id: sqlFormId || createId(),
     name,
     server,
     port,
-    auth,
+    auth: provisioning ? {kind:"integrated"} : auth,
+    ...window.SqlNative.fields(),
     failover_cluster: el("sqlc-fci").checked,
     relay_agent: editingSqlConn?.relay_agent ?? null,
     trust_server_certificate: null,

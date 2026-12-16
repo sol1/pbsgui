@@ -92,6 +92,63 @@ pub fn global() -> Option<&'static RelayServer> {
 }
 
 impl RelayServer {
+    pub async fn stage(
+        &self,
+        agent: &str,
+        action: super::proto::StageAction,
+        file: &str,
+    ) -> anyhow::Result<(serde_json::Value, Option<RelayRead>)> {
+        use super::proto::StageAction;
+        let file = file.to_string();
+        let mut stream = self
+            .open_session(agent, move |session_id| ControlMsg::Stage {
+                session_id,
+                action,
+                file,
+            })
+            .await?;
+        let info = match tokio::time::timeout(Duration::from_secs(3600), read_frame(&mut stream))
+            .await??
+        {
+            Some(Frame::Control(ControlMsg::StageInfo {
+                sql_root,
+                free_bytes,
+                bytes,
+                sha256,
+            })) => {
+                serde_json::json!({"sql_root":sql_root,"free_bytes":free_bytes,"bytes":bytes,"sha256":sha256})
+            }
+            Some(Frame::Control(ControlMsg::End { error, .. })) => {
+                anyhow::bail!("Relay staging failed: {}", error.unwrap_or_default())
+            }
+            _ => anyhow::bail!("Relay staging response was missing or incompatible"),
+        };
+        if action == StageAction::Read {
+            let (tx, rx) = mpsc::channel(DATA_QUEUE);
+            let (done_tx, done) = std::sync::mpsc::channel();
+            tokio::spawn(pump_data(stream, tx, done_tx));
+            Ok((
+                info,
+                Some(RelayRead {
+                    rx,
+                    done,
+                    buf: vec![],
+                    pos: 0,
+                    verdict: None,
+                }),
+            ))
+        } else {
+            anyhow::ensure!(
+                matches!(
+                    tokio::time::timeout(Duration::from_secs(30), read_frame(&mut stream))
+                        .await??,
+                    Some(Frame::Control(ControlMsg::End { ok: true, .. }))
+                ),
+                "Relay staging did not complete cleanly"
+            );
+            Ok((info, None))
+        }
+    }
     pub fn new(agents: Vec<AgentAuth>) -> Self {
         Self {
             shared: Arc::new(Shared {

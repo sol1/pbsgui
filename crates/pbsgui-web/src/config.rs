@@ -90,6 +90,9 @@ impl Config {
         let legacy_tls = value.get("enforce_tls").is_none();
         let mut config: Self =
             serde_json::from_value(value).context("invalid web configuration")?;
+        if config.engine_socket == "pbsgui-engine-v11" {
+            config.engine_socket = pbsgui_ipc::DEFAULT_SOCKET.into();
+        }
         // Preserve an existing HTTPS listener during upgrade. New installations
         // and configurations with an explicit false value default to HTTP.
         if legacy_tls {

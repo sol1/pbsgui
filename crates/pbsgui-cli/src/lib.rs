@@ -16,13 +16,44 @@ use std::{
 
 pub async fn run() -> anyhow::Result<()> {
     let args = Cli::parse();
-    let client = Client {
+    let mut client = Client {
+        token: None,
         socket: args.socket,
         json: args.json,
         reveal: args.reveal,
         timeout: args.timeout,
     };
     let command = args.command.unwrap_or(Command::Interactive);
+    if matches!(&command, Command::BootstrapKey) {
+        pbsgui_core_config_key()?;
+        return Ok(());
+    }
+    if matches!(&command, Command::EngineService { .. }) {
+        let name = match &args.username {
+            Some(v) => v.clone(),
+            None => app_prompt("Application username")?,
+        };
+        let password = match &args.password_file {
+            Some(p) => app_password_file(p)?,
+            None => hidden("Application password")?.context("Password required")?,
+        };
+        let user = pbsgui_ipc::accounts::Store::machine().verify(&name, &password)?;
+        if user.role != UserRole::Admin {
+            bail!("Admin role required to manage the engine service");
+        }
+    }
+    if !matches!(
+        &command,
+        Command::Web { .. } | Command::EngineService { .. }
+    ) {
+        app_login(
+            &mut client,
+            args.username,
+            args.password_file,
+            args.access_key_file,
+        )
+        .await?;
+    }
     if client.json
         && matches!(
             &command,
@@ -49,6 +80,57 @@ pub async fn run() -> anyhow::Result<()> {
         bail!("--json is for engine data commands; guided forms and service/configuration consoles use text output");
     }
     match command {
+        Command::BootstrapKey => unreachable!("bootstrap handled locally"),
+        Command::Users { action } => match action {
+            Users::List => {
+                client.execute(Request::ListUsers).await?;
+            }
+            Users::Save {
+                username,
+                role,
+                enabled,
+                new_password_file,
+                prompt_password,
+            } => {
+                let password = if let Some(path) = new_password_file {
+                    Some(app_password_file(&path)?)
+                } else if prompt_password {
+                    hidden("New password (12+ bytes)")?
+                } else {
+                    None
+                };
+                let role = match role.as_str() {
+                    "admin" => UserRole::Admin,
+                    "config" => UserRole::Config,
+                    _ => UserRole::ReadOnly,
+                };
+                client
+                    .execute(Request::SaveUser {
+                        username,
+                        role,
+                        enabled,
+                        password,
+                    })
+                    .await?;
+            }
+            Users::Delete { username } => {
+                if !args.yes {
+                    bail!("Use --yes to confirm deleting an application user");
+                }
+                client.execute(Request::DeleteUser { username }).await?;
+            }
+        },
+        Command::Password => {
+            let current = hidden("Current password")?.context("Password required")?;
+            let password = hidden("New password (12+ bytes)")?.context("Password required")?;
+            let confirm = hidden("Confirm new password")?.context("Password required")?;
+            if password != confirm {
+                bail!("Passwords did not match");
+            }
+            client
+                .execute(Request::ChangePassword { current, password })
+                .await?;
+        }
         Command::Interactive => {
             if client.json {
                 bail!("interactive mode does not support --json; choose a command");
@@ -166,67 +248,122 @@ pub async fn run() -> anyhow::Result<()> {
                     .await?;
             }
         },
-        Command::Sql { action } => match action {
-            Sql::Certificate { server, port } => {
-                client
-                    .execute(Request::PreviewSqlCertificate { server, port })
-                    .await?;
+        Command::Sql { action } => {
+            match action {
+                Sql::Credentials {
+                    id,
+                    plan,
+                    provision,
+                    apply,
+                } => {
+                    if let Some(path) = plan {
+                        let plan: pbsgui_ipc::SqlProvisionPlan = read_json(&path)?;
+                        let provision = match provision {
+                            Some(path) => read_json(&path)?,
+                            None => pbsgui_ipc::SqlTemporaryCredentials {
+                                auth: SqlAuth::Integrated,
+                                password: None,
+                            },
+                        };
+                        let reply = client
+                            .execute(Request::SqlProvisionPreview {
+                                plan: plan.clone(),
+                                provision: provision.clone(),
+                            })
+                            .await?;
+                        if apply {
+                            let Reply::SqlProvisionPreview { view } = reply else {
+                                anyhow::bail!("No provisioning preview returned")
+                            };
+                            anyhow::ensure!(view["can_apply"]==true,"Review missing replicas, permissions and login conflicts before applying");
+                            if args.yes||interactive::confirm("Create the previewed new SQL backup account and database grants?")? {
+                            client.execute(Request::SqlProvisionApply{plan,provision,preview_token:view["preview_token"].as_str().context("No preview token")?.into(),confirmed:true}).await?;
+                        }
+                        }
+                    } else {
+                        interactive::sql_credentials(&client, id).await?;
+                    }
+                }
+                Sql::Pending => {
+                    client.execute(Request::ListSqlPending).await?;
+                }
+                Sql::Readiness { id, databases } => {
+                    let c = get_sql(&client, &id).await?;
+                    let databases = if databases.is_empty() {
+                        c.staging
+                            .context("Configure native staging first")?
+                            .databases
+                    } else {
+                        databases
+                    };
+                    client
+                        .execute(Request::CheckSqlBackup {
+                            connection_id: id,
+                            databases,
+                        })
+                        .await?;
+                }
+                Sql::Certificate { server, port } => {
+                    client
+                        .execute(Request::PreviewSqlCertificate { server, port })
+                        .await?;
+                }
+                Sql::List => {
+                    client.execute(Request::ListSqlConnections).await?;
+                }
+                Sql::Get { id } => document(&get_sql(&client, &id).await?, client.json)?,
+                Sql::Add => interactive::sql(&client, None).await?,
+                Sql::Edit { id } => {
+                    let connection = get_sql(&client, &id).await?;
+                    interactive::sql(&client, Some(connection)).await?;
+                }
+                Sql::Save { file, secret } => {
+                    client
+                        .execute(Request::SaveSqlConnection {
+                            connection: read_json(&file)?,
+                            secret: secret.read("SQL password", false)?,
+                        })
+                        .await?;
+                }
+                Sql::Delete { id } => {
+                    execute(&client, Request::DeleteSqlConnection { id }, args.yes).await?;
+                }
+                Sql::Discover { network, targets } => {
+                    client
+                        .execute(Request::DiscoverSql {
+                            include_network: network,
+                            targets,
+                        })
+                        .await?;
+                }
+                Sql::Probe { id, secret } => {
+                    let c = get_sql(&client, &id).await?;
+                    client
+                        .execute(Request::ProbeSql {
+                            server: c.server,
+                            port: c.port,
+                            auth: c.auth,
+                            password: secret.read("SQL password", false)?,
+                            connection_id: Some(c.id),
+                            trust_server_certificate: c.trust_server_certificate,
+                        })
+                        .await?;
+                }
+                Sql::Check { id, secret } => {
+                    let c = get_sql(&client, &id).await?;
+                    client
+                        .execute(Request::CheckSql {
+                            server: c.server,
+                            port: c.port,
+                            auth: c.auth,
+                            password: secret.read("SQL password", false)?,
+                            connection_id: Some(c.id),
+                            trust_server_certificate: c.trust_server_certificate,
+                        })
+                        .await?;
+                }
             }
-            Sql::List => {
-                client.execute(Request::ListSqlConnections).await?;
-            }
-            Sql::Get { id } => document(&get_sql(&client, &id).await?, client.json)?,
-            Sql::Add => interactive::sql(&client, None).await?,
-            Sql::Edit { id } => {
-                let connection = get_sql(&client, &id).await?;
-                interactive::sql(&client, Some(connection)).await?;
-            }
-            Sql::Save { file, secret } => {
-                client
-                    .execute(Request::SaveSqlConnection {
-                        connection: read_json(&file)?,
-                        secret: secret.read("SQL password", false)?,
-                    })
-                    .await?;
-            }
-            Sql::Delete { id } => {
-                execute(&client, Request::DeleteSqlConnection { id }, args.yes).await?;
-            }
-            Sql::Discover { network, targets } => {
-                client
-                    .execute(Request::DiscoverSql {
-                        include_network: network,
-                        targets,
-                    })
-                    .await?;
-            }
-            Sql::Probe { id, secret } => {
-                let c = get_sql(&client, &id).await?;
-                client
-                    .execute(Request::ProbeSql {
-                        server: c.server,
-                        port: c.port,
-                        auth: c.auth,
-                        password: secret.read("SQL password", false)?,
-                        connection_id: Some(c.id),
-                        trust_server_certificate: c.trust_server_certificate,
-                    })
-                    .await?;
-            }
-            Sql::Check { id, secret } => {
-                let c = get_sql(&client, &id).await?;
-                client
-                    .execute(Request::CheckSql {
-                        server: c.server,
-                        port: c.port,
-                        auth: c.auth,
-                        password: secret.read("SQL password", false)?,
-                        connection_id: Some(c.id),
-                        trust_server_certificate: c.trust_server_certificate,
-                    })
-                    .await?;
-            }
-        },
+        }
         Command::Snapshots { action } => {
             let request = match action {
                 Snapshots::List { job, database } => match database {
@@ -263,12 +400,32 @@ pub async fn run() -> anyhow::Result<()> {
                     dest_credentials: credentials.read()?,
                 },
                 Restore::Sql {
+                    restore_username,
+                    restore_password_file,
+                    restore_windows,
                     job,
                     database,
                     target_database,
                     target_connection,
                     point,
                 } => Request::RestoreSql {
+                    restore_credentials: Some(SqlTemporaryCredentials {
+                        auth: if restore_windows {
+                            SqlAuth::WindowsAccount {
+                                username: restore_username,
+                            }
+                        } else {
+                            SqlAuth::SqlLogin {
+                                username: restore_username,
+                            }
+                        },
+                        password: Some(match restore_password_file {
+                            Some(path) => app_password_file(&path)?,
+                            None => rpassword::prompt_password(
+                                "Temporary elevated SQL restore password: ",
+                            )?,
+                        }),
+                    }),
                     job_id: job,
                     database,
                     target_database,
@@ -357,6 +514,90 @@ pub async fn run() -> anyhow::Result<()> {
             execute(&client, read_json(&file)?, args.yes).await?;
         }
     }
+    if client.token.is_some() {
+        let _ = client.query(Request::AuthLogout).await;
+    }
+    Ok(())
+}
+
+fn app_password_file(path: &Path) -> anyhow::Result<String> {
+    let bytes = std::fs::read(path)?;
+    if bytes.len() > 1024 {
+        bail!("Password file is too large");
+    }
+    Ok(String::from_utf8(bytes)?
+        .trim_end_matches(['\r', '\n'])
+        .to_string())
+}
+fn app_prompt(label: &str) -> anyhow::Result<String> {
+    if !io::stdin().is_terminal() {
+        bail!("Supply --username and --password-file for unattended application sign-in");
+    }
+    print!("{label}: ");
+    io::stdout().flush()?;
+    let mut value = String::new();
+    io::stdin().read_line(&mut value)?;
+    Ok(value.trim().to_string())
+}
+async fn app_login(
+    client: &mut Client,
+    username: Option<String>,
+    password_file: Option<std::path::PathBuf>,
+    key_file: Option<std::path::PathBuf>,
+) -> anyhow::Result<()> {
+    let initialized = match client.query(Request::AuthStatus).await? {
+        Reply::AuthStatus { initialized } => initialized,
+        _ => bail!("Engine does not support application accounts; install matching components"),
+    };
+    let key = if initialized {
+        None
+    } else {
+        eprintln!("Initial setup: enter the access key, then create the master administrator. Run pbsgui-cli bootstrap-key locally if no web access key exists.");
+        let key = match key_file {
+            Some(path) => app_password_file(&path)?,
+            None => hidden("Initial access key")?.context("Access key required")?,
+        };
+        client
+            .query(Request::AuthUnlock { key: key.clone() })
+            .await?;
+        Some(key)
+    };
+    let name = match username {
+        Some(name) => name,
+        None => app_prompt("Application username")?,
+    };
+    let prompted = password_file.is_none();
+    let password = match password_file {
+        Some(path) => app_password_file(&path)?,
+        None => {
+            hidden("Application password (12+ bytes for setup)")?.context("Password required")?
+        }
+    };
+    if !initialized
+        && prompted
+        && hidden("Confirm master administrator password")?.as_deref() != Some(password.as_str())
+    {
+        bail!("Passwords did not match");
+    }
+    let request = if let Some(key) = key {
+        Request::AuthBootstrap {
+            key,
+            username: name,
+            password,
+        }
+    } else {
+        Request::AuthLogin {
+            username: name,
+            password,
+        }
+    };
+    match client.query(request).await? {
+        Reply::AuthSession { token, user, .. } => {
+            client.token = Some(token);
+            eprintln!("Signed in as {} ({:?})", user.username, user.role);
+        }
+        _ => bail!("Engine did not confirm application sign-in"),
+    };
     Ok(())
 }
 
@@ -439,7 +680,7 @@ pub(crate) fn hidden(label: &str) -> anyhow::Result<Option<String>> {
     if !io::stdin().is_terminal() {
         bail!("hidden input requires a terminal; use a secret file or stdin for scripts");
     }
-    let value = rpassword::prompt_password(format!("{label} (blank keeps stored value): "))?;
+    let value = rpassword::prompt_password(format!("{label} (blank leaves empty): "))?;
     Ok(if value.is_empty() { None } else { Some(value) })
 }
 
@@ -650,4 +891,12 @@ pub(crate) fn engine_service(action: ServiceAction) -> anyhow::Result<()> {
         let _ = action;
         bail!("engine service management is available on Windows only")
     }
+}
+
+fn pbsgui_core_config_key() -> anyhow::Result<()> {
+    println!(
+        "Initial access key: {}",
+        pbsgui_ipc::accounts::Store::machine().setup_key()?
+    );
+    Ok(())
 }

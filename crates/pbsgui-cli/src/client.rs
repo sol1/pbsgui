@@ -7,6 +7,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct Client {
+    pub token: Option<String>,
     pub socket: String,
     pub json: bool,
     pub reveal: bool,
@@ -20,6 +21,9 @@ pub fn safe(value: &str) -> String {
 
 pub fn output(reply: &Reply, json: bool, reveal: bool, writer: &mut impl Write) -> io::Result<()> {
     let mut value = serde_json::to_value(reply)?;
+    if matches!(reply, Reply::AuthSession { .. }) {
+        value["token"] = "<redacted>".into();
+    }
     if !reveal && matches!(reply, Reply::EncryptionKey { info: Some(info) } if !info.key.is_empty())
     {
         value["info"]["key"] = "<redacted>".into();
@@ -93,6 +97,35 @@ impl Client {
     }
 
     async fn exchange(&self, request: Request, emit: bool) -> anyhow::Result<Reply> {
+        if matches!(
+            &request,
+            Request::SqlProvisionPreview { .. } | Request::SqlProvisionApply { .. }
+        ) {
+            let executable = std::env::current_exe()?
+                .parent()
+                .context("CLI has no parent")?
+                .join(if cfg!(windows) {
+                    "pbsgui-engine.exe"
+                } else {
+                    "pbsgui-engine"
+                });
+            let reply = pbsgui_ipc::provision_helper::invoke(
+                &executable,
+                &self.socket,
+                self.token
+                    .as_deref()
+                    .context("Application sign-in required")?,
+                &request,
+            )
+            .await?;
+            if emit {
+                self.display(&reply)?;
+            }
+            if let Reply::Error { message } = reply {
+                bail!("{}", safe(&message));
+            }
+            return Ok(reply);
+        }
         let streaming = matches!(
             request,
             Request::RunJob { .. }
@@ -103,6 +136,20 @@ impl Client {
         let timeout =
             Duration::from_secs(self.timeout.unwrap_or(if streaming { 86400 } else { 30 }));
         let name = pbsgui_ipc::socket_name(&self.socket)?;
+        let request = match (&self.token, request) {
+            (
+                _,
+                request @ (Request::AuthStatus
+                | Request::AuthUnlock { .. }
+                | Request::AuthLogin { .. }
+                | Request::AuthBootstrap { .. }),
+            ) => request,
+            (Some(token), request) => Request::Authenticated {
+                token: token.clone(),
+                request: Box::new(request),
+            },
+            (None, request) => request,
+        };
         let mut terminal = None;
         let mut write_error = None;
         let operation = pbsgui_ipc::transport::send_request_async(name, &request, |reply| {

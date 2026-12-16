@@ -1,5 +1,10 @@
 # Web interface on Windows Server Core
 
+
+Core 9: see [local accounts and role setup](LOCAL-ACCOUNTS.md) and
+[native SQL staging, restricted credentials and agent-free Always On](SQL-CREDENTIALS.md).
+Core 9 is an expedited test release; full standard verification is deferred to Core 10.
+
 For local inventory, uninstall/full wipe and optional WinRM setup/diagnostics,
 see [installation and maintenance](INSTALLATION.md#local-maintenance-and-full-wipe).
 These operations run locally without a WinRM connection.

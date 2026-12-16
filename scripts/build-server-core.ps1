@@ -31,6 +31,15 @@ try {
     Copy-Item -LiteralPath (Join-Path $repoDir 'LICENSE') -Destination $packageDir -Force
     Copy-Item -LiteralPath (Join-Path $repoDir 'docs/SERVER-CORE.md') -Destination $packageDir -Force
     Copy-Item -LiteralPath (Join-Path $repoDir 'docs/CLI.md') -Destination $packageDir -Force
+    foreach ($name in @('LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md')) {
+        Copy-Item -LiteralPath (Join-Path $repoDir "docs/$name") -Destination $packageDir -Force
+    }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'New-PBSGuiSqlCredentialScript.ps1') -Destination $packageDir -Force
+    $metadataDir=Join-Path $packageDir 'sql-metadata'
+    New-Item -ItemType Directory -Force -Path $metadataDir | Out-Null
+    foreach ($name in @('metadata-state.sql','metadata-backup.sql','metadata-topology.sql')) {
+        Copy-Item -LiteralPath (Join-Path $repoDir "crates/pbsgui-engine/src/sql/$name") -Destination $metadataDir -Force
+    }
     Copy-Item -LiteralPath (Join-Path $repoDir 'docs/INSTALLATION.md') -Destination $packageDir -Force
     Copy-Item -LiteralPath (Join-Path $repoDir 'docs/SECURITY-VALIDATION.md') -Destination $packageDir -Force
     Copy-Item -LiteralPath (Join-Path $repoDir 'scripts/Install-ServerCore.ps1') -Destination $packageDir -Force

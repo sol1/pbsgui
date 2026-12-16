@@ -1,25 +1,34 @@
-# PBSGui Cormier Core 0.4.0-cormier-core.5 â€” expedited
+# PBSGui Cormier Core 0.4.0-cormier-core.9 — expedited test release
 
-This unsigned fork prerelease is expedited at the operator's request. Test,
-security and native package validation gates are deferred to Core 6. Compilation
-is required to create the installers; publication does not mean the deferred
-checks passed.
+This cumulative release includes Core 6 guided PBS setup/firewall/version features,
+Core 7 local accounts and roles, Core 9 restricted SQL backup credentials, and
+agent-free Always On routing through one logical saved connection.
 
-- SQL connections offer **Trust server certificate**. Preview the subject,
-  issuer, dates, names, SHA-256 fingerprint and PEM, then explicitly select
-  **Accept this certificate** before Test or Save.
-- Accepted certificates may be self-signed, expired or have a different hostname.
-  TLS stays required. The actual TLS peer is pinned before SQL authentication;
-  a changed certificate requires another preview and acceptance. Preview sends
-  no SQL credentials. Existing connections keep normal certificate validation.
-- The accepted pin applies to connection tests, database discovery, backups,
-  relay SQL connections and restores. CLI connection editing offers the same
-  flow; `pbsgui-cli sql certificate HOST --port 1433` previews only.
-- Full-version installers:
-  `pbsgui_0.4.0-cormier-core.5_x64-setup.exe` and
-  `pbsgui_0.4.0-cormier-core.5_x64-setup-online.exe`.
+- Mandatory username/password access across web, desktop and CLI. Initial access
+  key entry is followed by master-administrator creation. Admin, Config and
+  Read-only roles are enforced by the engine. Config schedule edits run automatically.
+- SQL credential wizard defaults to `pbsBackupUser`, previews effective permissions
+  and database grants, reviews replica certificates, and saves only the generated
+  runtime secret in the engine vault. Temporary provisioning credentials are not saved.
+- Native SQL disk staging replaces routine VDI backup. Durable operation journals,
+  exact SQL history correlation and hash-checked file/relay transfer retain completed
+  backups until PBS commits. Pending work is retried before further database backups.
+- One DB01 connection can include reviewed DB02 endpoints without a separate saved
+  connection or DB02 PBSGui installation. Remote SQL writes to a protected DB01 UNC
+  share. Configure SQL service identities, TDS/SMB access and staging before testing.
+- Restores require separate temporary elevated SQL credentials. Browser SQL
+  provisioning/restore credentials require HTTPS. Existing snapshots remain usable.
+- IPC is v12; relay protocol is 2. Update proxy/agents together. Existing SQL jobs
+  need staging configuration; they never silently fall back to privileged VDI backup.
+- ZIPs include account/SQL instructions and an offline SQL credential-script generator.
 
-Numeric Windows product metadata stays 0.4.0; the engine build identifies Core 5.
-Guided PBS setup, configured-port firewall command generation and deferred
-validation are scheduled for Core 6. Local users and required master-admin
-setup are scheduled for Core 7.
+**Validation is deliberately deferred to Core 10 at the operator's request.**
+Compilation is required for packaging; this publication does not mean tests, lint,
+security/vulnerability scans or native package checks passed. Live restricted-login
+SQL/PBS backup/restore and failover qualification has not been performed.
+This fork's artifacts are unsigned.
+
+Installers have unique full-version names:
+`pbsgui_0.4.0-cormier-core.9_x64-setup.exe` and
+`pbsgui_0.4.0-cormier-core.9_x64-setup-online.exe`.
+Numeric Windows product metadata remains 0.4.0; deployment build identifies Core 9.

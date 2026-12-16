@@ -29,8 +29,12 @@ function Get-PBSGuiInstallPlan {
     foreach ($file in $files) {
         if (-not (Test-Path -LiteralPath (Join-Path $PayloadDirectory $file) -PathType Leaf)) { throw "Package is missing $file. Desktop/All require the unified Windows package; headless ZIPs support Web or Cli." }
     }
-    foreach ($guide in @('LICENSE','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md')) {
+    foreach ($guide in @('LICENSE','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','New-PBSGuiSqlCredentialScript.ps1')) {
         if (Test-Path -LiteralPath (Join-Path $PayloadDirectory $guide)) { $files+=$guide }
+    }
+    foreach ($name in @('metadata-state.sql','metadata-backup.sql','metadata-topology.sql')) {
+        $file=Join-Path 'sql-metadata' $name
+        if(Test-Path -LiteralPath (Join-Path $PayloadDirectory $file)) { $files+=$file }
     }
     [pscustomobject]@{ Components=$selected; Files=$files; PayloadDirectory=[IO.Path]::GetFullPath($PayloadDirectory); InstallDirectory=[IO.Path]::GetFullPath($InstallDirectory) }
 }
@@ -144,7 +148,7 @@ function Install-PBSGuiComponents {
     if (-not $NonInteractive -and -not $AddToPath) { $AddToPath=(Read-Host 'Add PBSGui to the system PATH? [y/N]') -match '^(y|yes)$' }
     if (-not $NonInteractive -and 'Web' -in $Plan.Components -and -not $OpenFirewall) { $OpenFirewall=(Read-Host 'Allow incoming web access through Windows Firewall (Domain/Private, local subnet)? [y/N]') -match '^(y|yes)$' }
     if ('Web' -in $Plan.Components -and (Test-Path -LiteralPath (Join-Path $env:ProgramData 'pbsgui/web.json'))) {
-        Invoke-PBSGuiBinary (Join-Path $Plan.PayloadDirectory 'pbsgui-config.exe') @('show')
+        Write-Host 'Existing web configuration will be retained. Sign in with pbsgui-config after upgrading to review settings.'
     }
     if (-not $NonInteractive -and -not $EnableWinRM) { $EnableWinRM=(Read-Host 'Enable Windows PowerShell remoting (WinRM) for remote administration? [y/N]') -match '^(y|yes)$' }
     if ($EnableWinRM) {
@@ -158,7 +162,7 @@ function Install-PBSGuiComponents {
     foreach ($file in $Plan.Files) {
         $source=Join-Path $Plan.PayloadDirectory $file
         $destination=Join-Path $Plan.InstallDirectory $file
-        if ([IO.Path]::GetFullPath($source) -ine [IO.Path]::GetFullPath($destination)) { Copy-Item -LiteralPath $source -Destination $destination -Force }
+        if ([IO.Path]::GetFullPath($source) -ine [IO.Path]::GetFullPath($destination)) { New-Item -ItemType Directory -Force -Path (Split-Path $destination -Parent) | Out-Null; Copy-Item -LiteralPath $source -Destination $destination -Force }
     }
     $options=Read-PBSGuiInstallOptions $Plan.InstallDirectory
     if ($AddToPath) { $options.path_added=(Add-PBSGuiPath $Plan.InstallDirectory) -or $options.path_added }

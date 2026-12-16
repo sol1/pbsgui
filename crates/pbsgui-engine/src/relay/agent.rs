@@ -273,6 +273,55 @@ async fn connect_and_serve(
                         set_name,
                     );
                 }
+                ControlMsg::Stage {
+                    session_id,
+                    action,
+                    file,
+                } => {
+                    let cfg = cfg.clone();
+                    let ctl = ctl_tx.clone();
+                    let cancellation = CancellationToken::new();
+                    sessions
+                        .lock()
+                        .unwrap()
+                        .insert(session_id.clone(), cancellation.clone());
+                    let running = sessions.clone();
+                    tokio::spawn(async move {
+                        let task = async {
+                            let mut stream = dial(&cfg).await?;
+                            write_control(
+                                &mut stream,
+                                &ControlMsg::Hello {
+                                    session_id: session_id.clone(),
+                                    token: cfg.token.clone(),
+                                },
+                            )
+                            .await?;
+                            let result = super::staging::serve(&mut stream, action, &file).await;
+                            if let Err(ref e) = result {
+                                let _ = write_control(
+                                    &mut stream,
+                                    &ControlMsg::End {
+                                        ok: false,
+                                        error: Some(format!("{e:#}")),
+                                    },
+                                )
+                                .await;
+                            }
+                            result
+                        };
+                        let result = tokio::select! {r=task=>r,_=cancellation.cancelled()=>Err(anyhow::anyhow!("Native file transfer cancelled; staged file retained"))};
+                        running.lock().unwrap().remove(&session_id);
+                        let _ = ctl
+                            .send(ControlMsg::SessionDone {
+                                session_id,
+                                ok: result.is_ok(),
+                                error: result.as_ref().err().map(|e| format!("{e:#}")),
+                                bytes: result.unwrap_or(0),
+                            })
+                            .await;
+                    });
+                }
                 ControlMsg::Cancel { session_id } => {
                     if let Some(c) = sessions.lock().unwrap().get(&session_id) {
                         c.cancel();
