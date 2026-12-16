@@ -41,6 +41,19 @@ The source/workflow review also changed:
 
 ## SQL certificate requirement
 
+The web listener policy in `cormier-core.2` is configurable independently of SQL
+transport security. New web configurations use HTTP on `0.0.0.0:8079`, with TLS
+enforcement and public URL/Host/Origin restrictions off. HTTP transmits the access
+key and administration traffic without encryption. Administrator authentication,
+request schema checks, same-site cookies and the application header for mutations
+remain in place; CORS access is not granted to unrelated sites. Strict URL checks
+can be enabled explicitly. Enabling TLS uses a persistent, protected self-signed
+machine identity unless a replacement PEM pair has been installed separately.
+Browser trust warnings are expected for that automatic identity. Configuration
+diagnostics pin its certificate and verify handshake signatures; they do not
+disable certificate validation globally. These web changes do not relax SQL's
+trusted, hostname-matching certificate requirement below.
+
 Use a SQL Server certificate whose SAN matches the configured host, issued by a
 CA trusted by the backup service identity. With the default LocalSystem service,
 install the intended issuing CA/intermediate certificates into the appropriate

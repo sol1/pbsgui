@@ -107,7 +107,10 @@ function Test-OperationalPackage([string]$ArchivePath) {
         $cookie = $login.Cookie.Split(';')[0]; $headers.Cookie=$cookie
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 200) 'Authenticated API access failed.'
         $badOrigin = @{Origin='https://untrusted.invalid';'X-PBSGui-Client'='web';Cookie=$cookie}
-        Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"ping"}' $badOrigin).Status -eq 403) 'Cross-origin request was accepted.'
+        Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"ping"}' $badOrigin).Status -eq 200) 'Default listener rejected an authenticated alternate origin.'
+        $noClient=@{Origin=$url;Cookie=$cookie}
+        Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"ping"}' $noClient).Status -eq 403) 'Request without the application client header was accepted.'
+        Invoke-OperationalTool $configExe @('--config',$configFile,'test','--json') | Out-Null
         Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"not-an-engine-command"}' $headers).Status -eq 422) 'Malformed engine command was accepted.'
         Assert-Operational ((Invoke-OperationalHttp $client DELETE "$url/api/session" '' $headers).Status -eq 204) 'Sign-out failed.'
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 401) 'Signed-out cookie remained usable.'
@@ -116,7 +119,7 @@ function Test-OperationalPackage([string]$ArchivePath) {
         Stop-OperationalWeb $web; $web=$null
         $web=Start-OperationalWeb $webExe $configFile; Wait-OperationalWeb $web $client $url
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 401) 'Web restart retained a previous session.'
-        'Native HTTP authentication, unavailable-engine readiness, schema/origin rejection, logout and restart passed.'
+        'Native HTTP authentication, any-origin access, port diagnostics, client-header/schema rejection, logout and restart passed.'
     } finally { Stop-OperationalWeb $web; $client.Dispose() }
 
     # Trust only this generated fixture certificate in this client. No Windows
@@ -142,6 +145,7 @@ namespace PBSGui {
     $certFile=Join-Path $script:OperationalOutput 'fixture-cert.pem'; $keyFile=Join-Path $script:OperationalOutput 'fixture-key.pem'
     [IO.File]::WriteAllText($certFile,$cert.ExportCertificatePem()); [IO.File]::WriteAllText($keyFile,$rsa.ExportPkcs8PrivateKeyPem())
     $config.listen="127.0.0.1:$(Get-OperationalPort)"; $config.public_url="https://$($config.listen)"; $config.certificate=$certFile; $config.private_key=$keyFile
+    $config.enforce_tls=$true
     $config | ConvertTo-Json | Set-Content -LiteralPath $configFile -Encoding utf8
     $client=[PBSGui.OperationalCertificate]::Client($cert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256))
     $client.DefaultRequestVersion=[Version]'2.0'; $client.DefaultVersionPolicy=[Net.Http.HttpVersionPolicy]::RequestVersionExact
@@ -153,6 +157,7 @@ namespace PBSGui {
         Assert-Operational ($login.Status -eq 200 -and $login.Version -eq '2.0' -and $login.Cookie.Contains('; Secure')) 'HTTPS / HTTP/2 sign-in or Secure cookie failed.'
         $headers.Cookie=$login.Cookie.Split(';')[0]
         Assert-Operational ((Invoke-OperationalHttp $client GET "$($config.public_url)/api/info" '' $headers).Status -eq 200) 'HTTP/2 authenticated API request failed.'
+        Invoke-OperationalTool $configExe @('--config',$configFile,'test','--json') | Out-Null
         'Native TLS, certificate pin, negotiated HTTP/2 and authenticated API access passed.'
     } finally {
         Stop-OperationalWeb $web; $client.Dispose(); $cert.Dispose(); $rsa.Dispose()

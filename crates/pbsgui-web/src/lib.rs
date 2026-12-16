@@ -1,7 +1,9 @@
 pub mod config;
+pub mod diagnostics;
 pub mod server;
 #[cfg(windows)]
 mod service;
+pub mod tls;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -41,6 +43,10 @@ enum Command {
         #[arg(long)]
         public_url: Option<String>,
         #[arg(long)]
+        enforce_tls: Option<bool>,
+        #[arg(long)]
+        restrict_public_url: Option<bool>,
+        #[arg(long)]
         certificate: Option<PathBuf>,
         #[arg(long)]
         private_key: Option<PathBuf>,
@@ -53,11 +59,44 @@ enum Command {
         #[arg(long, conflicts_with_all = ["certificate", "private_key"])]
         clear_tls: bool,
     },
+    /// Install a replacement certificate separately from listener configuration.
+    Certificate {
+        #[command(subcommand)]
+        action: CertificateAction,
+    },
+    /// Diagnose the configured port, web transport and engine readiness.
+    Test {
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long, conflicts_with_all = ["host", "require_engine"])]
+        preflight: bool,
+        #[arg(long)]
+        require_engine: bool,
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..=60))]
+        timeout_seconds: u64,
+        #[arg(long)]
+        json: bool,
+    },
     /// Install, remove, start, stop, restart or inspect the Windows web service.
     Service {
         #[command(subcommand)]
         action: ServiceAction,
     },
+}
+
+#[derive(Subcommand)]
+enum CertificateAction {
+    /// Validate and copy a PEM pair into protected machine configuration storage.
+    Install {
+        #[arg(long)]
+        certificate: PathBuf,
+        #[arg(long)]
+        private_key: PathBuf,
+    },
+    /// Use the automatic self-signed machine identity on the next TLS startup.
+    Machine,
+    /// Show the selected certificate path and public fingerprint.
+    Show,
 }
 
 #[derive(Subcommand, Clone, Copy)]
@@ -90,8 +129,15 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         Command::Serve
     });
     match command {
-        Command::Serve => server::serve(Config::load(&path)?).await,
-        Command::Configure => configure(&path),
+        Command::Serve => {
+            let mut config = Config::load(&path)?;
+            if !config.enabled {
+                anyhow::bail!("web interface is disabled; enable it with pbsgui-config");
+            }
+            tls::prepare(&mut config, &path).await?;
+            server::serve(config).await
+        }
+        Command::Configure => configure(&path).await,
         Command::Show => {
             show(&Config::load(&path)?);
             Ok(())
@@ -106,6 +152,8 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         Command::Set {
             listen,
             public_url,
+            enforce_tls,
+            restrict_public_url,
             certificate,
             private_key,
             session_minutes,
@@ -119,6 +167,12 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
             }
             if let Some(v) = public_url {
                 c.public_url = v;
+            }
+            if let Some(value) = enforce_tls {
+                c.enforce_tls = value;
+            }
+            if let Some(value) = restrict_public_url {
+                c.restrict_public_url = value;
             }
             if let Some(v) = certificate {
                 c.certificate = Some(absolute_file(v)?);
@@ -136,6 +190,7 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
                 c.enabled = v;
             }
             if clear_tls {
+                c.enforce_tls = false;
                 c.certificate = None;
                 c.private_key = None;
             }
@@ -143,6 +198,49 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
             println!(
                 "Saved {}. Restart the web service to apply.",
                 path.display()
+            );
+            Ok(())
+        }
+        Command::Certificate { action } => {
+            let mut config = Config::load(&path)?;
+            match action {
+                CertificateAction::Install {
+                    certificate,
+                    private_key,
+                } => {
+                    tls::install(&mut config, &path, &certificate, &private_key).await?;
+                    println!("Certificate installed. TLS enforcement is unchanged ({}). Restart to apply.", config.enforce_tls);
+                }
+                CertificateAction::Machine => {
+                    config.certificate = None;
+                    config.private_key = None;
+                    config.save(&path)?;
+                    println!("Automatic machine certificate selected. Restart to apply; TLS enforcement is unchanged.");
+                }
+                CertificateAction::Show => show_certificate(&config, &path)?,
+            }
+            Ok(())
+        }
+        Command::Test {
+            host,
+            preflight,
+            require_engine,
+            timeout_seconds,
+            json,
+        } => {
+            let report = diagnostics::run(
+                &Config::load(&path)?,
+                &path,
+                host.as_deref(),
+                preflight,
+                require_engine,
+                timeout_seconds,
+            )
+            .await;
+            report.print(json)?;
+            anyhow::ensure!(
+                report.passed(),
+                "one or more configuration/network checks failed"
             );
             Ok(())
         }
@@ -170,9 +268,29 @@ fn print_key(key: &str) {
 }
 
 fn show(c: &Config) {
-    println!("Enabled: {}\nListen: {}\nBrowser URL: {}\nTLS certificate: {}\nPrivate key: {}\nSession: {} minutes\nEngine socket: {}\nAccess key: configured", c.enabled, c.listen, c.public_url,
-        c.certificate.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "none (loopback only)".into()),
+    println!("Enabled: {}\nListen: {}\nEnforce TLS: {}\nRestrict public URL: {}\nBrowser URL hint: {}\nTLS certificate: {}\nPrivate key: {}\nSession: {} minutes\nEngine socket: {}\nAccess key: configured", c.enabled, c.listen, c.enforce_tls, c.restrict_public_url, c.public_url,
+        c.certificate.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "automatic machine certificate (generated when TLS starts)".into()),
         c.private_key.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "none".into()), c.session_minutes, c.engine_socket);
+}
+
+fn show_certificate(config: &Config, path: &std::path::Path) -> anyhow::Result<()> {
+    let (cert, _) = tls::machine_paths(path)?;
+    let cert = config.certificate.as_ref().unwrap_or(&cert);
+    println!("Certificate: {}", cert.display());
+    if cert.exists() {
+        println!(
+            "SHA256: {}",
+            tls::fingerprint(cert)?
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+    } else if config.certificate.is_some() {
+        anyhow::bail!("selected certificate file is missing; install a replacement or select the machine certificate");
+    } else {
+        println!("Automatic identity will be generated at first TLS startup.");
+    }
+    Ok(())
 }
 
 fn prompt(label: &str, current: &str) -> anyhow::Result<String> {
@@ -195,57 +313,45 @@ fn absolute_file(path: PathBuf) -> anyhow::Result<PathBuf> {
         .with_context(|| format!("file not found: {}", path.display()))
 }
 
-fn configure(path: &std::path::Path) -> anyhow::Result<()> {
+async fn configure(path: &std::path::Path) -> anyhow::Result<()> {
     println!("PBSGui web configuration — {}", path.display());
     if !path.exists() {
-        println!("Create initial loopback configuration and administrator access key.");
+        println!("Create initial all-interface HTTP configuration and administrator access key.");
         let mut c = Config::default();
         let key = c.rotate_key();
         c.save(path)?;
         print_key(&key);
     }
     loop {
-        println!("\n1 Show settings\n2 Configure listener, TLS and sessions\n3 Rotate access key\n4 Enable / disable web interface\n5 Install web service\n6 Start web service\n7 Stop web service\n8 Restart web service\n9 Service status\n10 Remove web service\n0 Exit");
+        println!("\n1 Show settings\n2 Configure listener, TLS enforcement and sessions\n3 Rotate access key\n4 Enable / disable web interface\n5 Install web service\n6 Start web service\n7 Stop web service\n8 Restart web service\n9 Service status\n10 Remove web service\n11 Install certificate\n12 Use automatic machine certificate\n13 Test running web interface\n14 Test configuration and port availability before startup\n15 Show certificate fingerprint\n0 Exit");
         let choice = prompt("Choice", "0")?;
-        let result = (|| -> anyhow::Result<()> {
+        let result: anyhow::Result<()> = async {
             match choice.as_str() {
                 "0" => return Ok(()),
                 "1" => show(&Config::load(path)?),
                 "2" => {
                     let mut c = Config::load(path)?;
                     c.listen = prompt("Listen IP:port", &c.listen.to_string())?.parse()?;
-                    c.public_url = prompt(
-                        "Browser URL (origin only, no trailing slash)",
-                        &c.public_url,
-                    )?;
+                    c.public_url = prompt("Optional browser URL hint", &c.public_url)?;
                     let tls = prompt(
-                        "Use HTTPS? yes/no",
-                        if c.certificate.is_some() { "yes" } else { "no" },
+                        "Enforce TLS? yes/no (certificate installation is a separate step)",
+                        if c.enforce_tls { "yes" } else { "no" },
                     )?;
                     match tls.as_str() {
-                        "yes" => {
-                            let cert = c
-                                .certificate
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default();
-                            let key = c
-                                .private_key
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default();
-                            c.certificate = Some(absolute_file(
-                                prompt("PEM certificate file", &cert)?.into(),
-                            )?);
-                            c.private_key =
-                                Some(absolute_file(prompt("PEM private key file", &key)?.into())?);
-                        }
-                        "no" => {
-                            c.certificate = None;
-                            c.private_key = None;
-                        }
+                        "yes" => c.enforce_tls = true,
+                        "no" => c.enforce_tls = false,
                         _ => anyhow::bail!("enter yes or no"),
                     }
+                    c.restrict_public_url = match prompt(
+                        "Restrict to the browser URL? yes/no",
+                        if c.restrict_public_url { "yes" } else { "no" },
+                    )?
+                    .as_str()
+                    {
+                        "yes" => true,
+                        "no" => false,
+                        _ => anyhow::bail!("enter yes or no"),
+                    };
                     c.session_minutes =
                         prompt("Session minutes (1–1440)", &c.session_minutes.to_string())?
                             .parse()?;
@@ -281,10 +387,38 @@ fn configure(path: &std::path::Path) -> anyhow::Result<()> {
                     };
                     manage_service(action)?;
                 }
+                "11" => {
+                    let mut config = Config::load(path)?;
+                    let cert = absolute_file(prompt("PEM certificate file", "")?.into())?;
+                    let key = absolute_file(prompt("PEM private key file", "")?.into())?;
+                    tls::install(&mut config, path, &cert, &key).await?;
+                    println!("Certificate installed; TLS enforcement unchanged. Restart to apply.");
+                }
+                "12" => {
+                    let mut config = Config::load(path)?;
+                    config.certificate = None;
+                    config.private_key = None;
+                    config.save(path)?;
+                    println!("Machine certificate selected. Restart to apply.");
+                }
+                "13" | "14" => {
+                    let report = diagnostics::run(
+                        &Config::load(path)?,
+                        path,
+                        None,
+                        choice == "14",
+                        false,
+                        3,
+                    )
+                    .await;
+                    report.print(false)?;
+                }
+                "15" => show_certificate(&Config::load(path)?, path)?,
                 _ => anyhow::bail!("choose a menu entry"),
             }
             Ok(())
-        })();
+        }
+        .await;
         if let Err(e) = result {
             println!("Error: {e:#}");
         }

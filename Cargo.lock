@@ -3061,6 +3061,8 @@ dependencies = [
  "pbsgui-core",
  "pbsgui-ipc",
  "rand 0.8.8",
+ "rcgen",
+ "reqwest 0.12.28",
  "rustls",
  "serde",
  "serde_json",

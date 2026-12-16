@@ -43,7 +43,7 @@ Page custom ChooseComponents LeaveComponents
 Page custom ChooseOptions LeaveOptions
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_TEXT "The selected interfaces and shared engine are installed.$\r$\n$\r$\nFor a new web installation, open PBSGui - Configure Web from the Start menu to generate an access key, configure HTTPS and start the web service.$\r$\n$\r$\nExisting jobs, credentials and encryption keys are preserved."
+!define MUI_FINISHPAGE_TEXT "The selected interfaces and shared engine are installed.$\r$\n$\r$\nFor a new web installation, open PBSGui - Configure Web from the Start menu to generate an access key, configure the listener and optional TLS, and start the web service.$\r$\n$\r$\nExisting jobs, credentials and encryption keys are preserved."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES

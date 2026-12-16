@@ -41,8 +41,9 @@ are development builds rather than a published production release.
   account, normally `NT AUTHORITY\SYSTEM`.
 - A SQL Server certificate matching the configured hostname and trusted by the
   engine service identity; self-signed login certificates are not implicitly trusted.
-- For remote browser access, a matching PEM certificate/private key, DNS and an
-  administration-subnet firewall rule.
+- For remote browser access, a reachable listener and an administration-subnet
+  firewall rule. TLS is optional; its automatic machine certificate can be
+  replaced separately when a browser-trusted identity is available.
 
 The headless executables need no WebView2, IIS, Node.js, .NET application runtime
 or separately installed Visual C++ Redistributable. PowerShell is used by the
@@ -58,11 +59,11 @@ From the extracted package, in an elevated PowerShell console:
 
 The default directory is `C:\Program Files\PBSGui`. The installer registers and
 starts `pbsgui-engine` and `pbsgui-web`. On first install, the web configuration
-console opens. Record the generated administrator access key, configure HTTPS
+console opens. Record the generated administrator access key, configure optional TLS
 and the listener as needed, then exit the console to finish installation.
 
-The initial URL is `http://127.0.0.1:8079`, accessible on the server only. Server
-Core users normally configure HTTPS for access from a workstation. Follow
+The initial binding is `0.0.0.0:8079`, accepting HTTP on all IPv4 interfaces.
+Browse to `http://SERVER-IP:8079`; TLS and public URL filtering both default off. Follow
 [web configuration]({{wiki}}/Windows-Server-Core) for the exact listener, certificate,
 session and firewall commands. The installer asks before adding PBSGui to PATH
 or allowing the configured web port through a scoped Windows Firewall rule.

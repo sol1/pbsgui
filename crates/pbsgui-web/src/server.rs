@@ -125,8 +125,13 @@ fn authenticated(app: &App, headers: &HeaderMap) -> bool {
 }
 
 async fn protect(State(app): State<App>, request: Request, next: Next) -> Response {
-    let url = url::Url::parse(&app.config.public_url).expect("validated URL");
-    let expected_host = &url[url::Position::BeforeHost..url::Position::AfterPort];
+    let url = app
+        .config
+        .restrict_public_url
+        .then(|| url::Url::parse(&app.config.public_url).expect("validated URL"));
+    let expected_host = url
+        .as_ref()
+        .map(|url| &url[url::Position::BeforeHost..url::Position::AfterPort]);
     let path = request.uri().path();
     let headers = request.headers();
     // HTTP/2 carries :authority in the URI instead of a Host header. Validate
@@ -140,14 +145,14 @@ async fn protect(State(app): State<App>, request: Request, next: Next) -> Respon
     let origin = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok());
     let safe =
         request.method() == axum::http::Method::GET || request.method() == axum::http::Method::HEAD;
-    let mut response = if host != Some(expected_host)
-        || host_header.is_some_and(|h| h != expected_host)
+    let mut response = if app.config.restrict_public_url
+        && (host != expected_host || host_header.is_some_and(|h| Some(h) != expected_host))
     {
         error(StatusCode::FORBIDDEN, "use the configured public URL")
-    } else if origin.is_some_and(|o| o != app.config.public_url)
-        || (!safe
-            && (origin != Some(app.config.public_url.as_str())
-                || headers.get("x-pbsgui-client").and_then(|v| v.to_str().ok()) != Some("web")))
+    } else if (app.config.restrict_public_url
+        && (origin.is_some_and(|o| o != app.config.public_url)
+            || (!safe && origin != Some(app.config.public_url.as_str()))))
+        || (!safe && headers.get("x-pbsgui-client").and_then(|v| v.to_str().ok()) != Some("web"))
     {
         error(StatusCode::FORBIDDEN, "same-origin requests required")
     } else if path.starts_with("/api/") && path != "/api/session" && !authenticated(&app, headers) {
@@ -203,7 +208,7 @@ async fn login(State(app): State<App>, Json(login): Json<Login>) -> Response {
     let seconds = app.config.session_minutes * 60;
     auth.sessions
         .insert(hash(&key), Instant::now() + Duration::from_secs(seconds));
-    let secure = if app.config.certificate.is_some() {
+    let secure = if app.config.enforce_tls {
         "; Secure"
     } else {
         ""
@@ -329,10 +334,11 @@ pub(crate) async fn serve_with_ready(
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let listener = std::net::TcpListener::bind(config.listen)?;
     listener.set_nonblocking(true)?;
-    let tls = match (&config.certificate, &config.private_key) {
-        (Some(cert), Some(key)) => {
+    let tls = match (config.enforce_tls, &config.certificate, &config.private_key) {
+        (true, Some(cert), Some(key)) => {
             Some(axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?)
         }
+        (true, _, _) => anyhow::bail!("TLS identity was not prepared before starting the listener"),
         _ => None,
     };
     let handle = axum_server::Handle::new();
@@ -346,7 +352,7 @@ pub(crate) async fn serve_with_ready(
             }
         });
     }
-    tracing::info!(url = config.public_url, "web interface listening");
+    tracing::info!(listen = %config.listen, enforce_tls = config.enforce_tls, "web interface listening");
     if let Some(ready) = ready {
         let _ = ready.send(());
     }

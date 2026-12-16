@@ -128,7 +128,9 @@ See [SERVER-CORE.md](docs/SERVER-CORE.md) and [ARCHITECTURE.md](docs/ARCHITECTUR
 ## Good to know
 
 - **Run the configuration console elevated.** Remote browser access requires
-  HTTPS and the generated administrator access key. The engine schedules jobs
+  the generated administrator access key. The default listener is HTTP on all
+  IPv4 interfaces at port 8079. TLS enforcement is optional, defaults off and uses
+  an automatic machine certificate until a replacement is installed. The engine schedules jobs
   whether or not a browser is open.
 - **Encryption keys cannot be recovered.** If you lose a key, backups made with it
   cannot be restored, by anyone. The key is shown only once, when you create or

@@ -16,11 +16,12 @@ fn console_initializes_rotates_and_rejects_invalid_updates_without_overwriting()
     let config = pbsgui_web::config::Config::load(&path).unwrap();
     let shown = cli(&path).arg("show").output().unwrap();
     let shown = String::from_utf8(shown.stdout).unwrap();
-    assert!(shown.contains("127.0.0.1:8079"));
+    assert!(shown.contains("0.0.0.0:8079"));
+    assert!(shown.contains("Enforce TLS: false"));
     assert!(!shown.contains(&config.access_key_hash));
     assert!(!shown.contains("Administrator access key (shown once)"));
     let invalid = cli(&path)
-        .args(["set", "--listen", "0.0.0.0:8079"])
+        .args(["set", "--listen", "0.0.0.0:0"])
         .output()
         .unwrap();
     assert!(!invalid.status.success());
