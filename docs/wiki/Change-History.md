@@ -43,8 +43,9 @@ retains filesystem timestamp precision, with the regression now passing.
 
 ## Publication and builds
 
-The wiki is separate from the source repository. Source changes are on the
-development branch; the default branch may still show the upstream application.
+The wiki is separate from the source repository. Core 3 includes the merged
+firewall and maintenance changes on main; use its release package or an artifact
+that matches the selected source revision.
 Use [successful development workflow runs]({{repo}}/actions/workflows/headless.yml)
 for the matching Server Core artifact, and inspect the operational report artifacts.
 

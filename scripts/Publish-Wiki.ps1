@@ -29,7 +29,7 @@ if (-not $GenerateOnly) {
 } else { New-Item -ItemType Directory -Force -Path $WikiDirectory | Out-Null }
 
 $mapping=@{ 'SECURITY-VALIDATION.md'='Security-Validation'; 'INSTALLATION.md'='Installation-Choices'; 'SERVER-CORE.md'='Windows-Server-Core'; 'CLI.md'='CLI-Reference'; 'OPERATIONAL-TESTS.md'='Operational-Testing'; 'TESTING.md'='Manual-Integration-Checklist' }
-$banner="> Applies to [$Branch]($repoBase/tree/$Branch). The fork's default branch may still contain the upstream desktop baseline.`n`n"
+$banner="> Applies to [$Branch]($repoBase/tree/$Branch). Check the [published releases]($repoBase/releases) for packaged versions and their validation status.`n`n"
 foreach ($source in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'docs/wiki') -Filter '*.md') {
     $content=[IO.File]::ReadAllText($source.FullName).Replace('{{wiki}}',$wikiBase).Replace('{{repo}}',$repoBase).Replace('{{branch}}',$Branch)
     [IO.File]::WriteAllText((Join-Path $WikiDirectory $source.Name),$content)

@@ -4,9 +4,11 @@ PBSGui backs up Windows files and SQL Server databases to Proxmox Backup Server.
 This fork adds a standalone web interface, a complete terminal interface and
 repeatable operational validation for headless Windows Server Core use.
 
-**These changes are on [{{branch}}]({{repo}}/tree/{{branch}}).** The default `main`
-branch currently follows the upstream desktop baseline. Choose an artifact built
-from the development branch when installing the web/CLI version.
+**These changes are on [{{branch}}]({{repo}}/tree/{{branch}})** and the fork's
+`main` branch. [Cormier Core 3]({{repo}}/releases/tag/v0.4.0-cormier-core.3)
+includes the engine firewall helper, local uninstall/full wipe and optional WinRM
+setup. Use a published release package, or a successful workflow artifact that
+matches the source revision you intend to test.
 
 | Guide | Contents |
 | --- | --- |
