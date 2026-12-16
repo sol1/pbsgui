@@ -88,6 +88,7 @@
             let username=document.getElementById("app-username").value.trim();
             const realm=document.getElementById("app-realm").value;
             if(provider?.enabled && realm && !username.includes("@"))username+=`@${realm}`;
+            if(provider?.enabled && username!=="admin" && !native && location.protocol!=="https:")throw new Error("Proxmox sign-in requires HTTPS. Enable TLS with pbsgui-config before entering Proxmox credentials.");
             const password=document.getElementById("app-login-password").value;
             if (!username || !password) throw new Error("Enter username and password.");
             if (!initialized && password!==document.getElementById("app-confirm-password").value) throw new Error("Passwords do not match.");
@@ -105,7 +106,7 @@
             firstLogin();
             resolve();
             window.dispatchEvent(new Event("pbsgui-signed-in"));
-          } catch (e) { key.value = ""; error.textContent = e?.message || String(e); }
+          } catch (e) { key.value = ""; document.getElementById("app-login-password").value=""; error.textContent = e?.message || String(e); }
           finally { submit.disabled = false; }
         };
       });
@@ -167,6 +168,7 @@
   }
 
   async function invoke(command, args = {}) {
+    if(!native && command==="join_proxmox" && location.protocol!=="https:")throw new Error("Proxmox setup requires HTTPS. Enable TLS with pbsgui-config before entering root credentials.");
     await ready;
     if (loginPending) await loginPending;
     if (native) {
