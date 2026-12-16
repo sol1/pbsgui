@@ -20,6 +20,7 @@ mod jobstore;
 mod metrics;
 mod netdest;
 mod notify;
+mod pbs_setup;
 mod port_access;
 mod relay;
 mod restore;
@@ -28,6 +29,8 @@ mod scheduler;
 mod service;
 mod sql;
 mod sqlsched;
+#[cfg(test)]
+mod test_tls;
 
 // The config directory, OS secret store, and signed on-disk stores live in the
 // shared core crate now, parameterized by a per-app profile. Re-export them under

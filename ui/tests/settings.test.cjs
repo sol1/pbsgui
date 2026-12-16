@@ -5,9 +5,40 @@ const vm = require("node:vm");
 
 function view(tls = false) {
   const options = { listen: "0.0.0.0:8079", public_url: "", enforce_tls: tls, restrict_public_url: false, session_minutes: 30 };
-  return { saved: { ...options }, active: { ...options }, certificate: { mode: "machine", fingerprint_sha256: null },
+  return { deployment_version: "0.4.0-cormier-core.6 (fixture)", firewall_command: "New-NetFirewallRule -DisplayName 'PBSGui web 8079' -Direction Inbound -Protocol TCP -LocalPort 8079 -Action Allow", saved: { ...options }, active: { ...options }, certificate: { mode: "machine", fingerprint_sha256: null },
     revision: "first", restart_required: false, can_restart: true, restart_in_progress: false, last_restart_error: null };
 }
+
+test("Settings displays the executable deployment version and configured-port command", async () => {
+  const app = page({ get: async () => view() });
+  await app.context.loadWebSettings();
+  assert.equal(app.el("settings-deployment").textContent, "Deployment: 0.4.0-cormier-core.6 (fixture)");
+  assert.match(app.el("settings-firewall-command").value, /PBSGui web 8079.*-LocalPort 8079 -Action Allow$/);
+});
+
+test("firewall copy works over HTTP without the Clipboard API", async () => {
+  const app = page({ get: async () => view() });
+  let selected = false, copied = "";
+  app.el("settings-firewall-command").focus = () => {};
+  app.el("settings-firewall-command").select = () => { selected = true; };
+  app.context.document.execCommand = (command) => { copied = command; return true; };
+  await app.context.loadWebSettings();
+  await app.context.copyWebFirewallCommand();
+  assert.equal(selected, true); assert.equal(copied, "copy");
+  assert.match(app.el("settings-firewall-result").textContent, /elevated PowerShell/);
+});
+
+test("failed automatic firewall configuration retains the manual command", async () => {
+  const command = "New-NetFirewallRule -DisplayName 'PBSGui web 8585' -Direction Inbound -Protocol TCP -LocalPort 8585 -Action Allow";
+  const app = page({ get: async () => view(), firewall: async (revision) => {
+    assert.equal(revision, "first");
+    return { success: false, message: "No permission. Copy the command.", command };
+  } });
+  await app.context.loadWebSettings(); await app.context.enableWebFirewall();
+  assert.equal(app.el("settings-firewall-command").value, command);
+  assert.match(app.el("settings-status").textContent, /Copy the displayed command/);
+  assert.equal(app.el("settings-status").dataset.kind, "error");
+});
 
 function page(api, protocol = "http:") {
   const elements = new Map();

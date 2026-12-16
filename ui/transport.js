@@ -14,7 +14,7 @@
     "list_snapshots", "list_files", "restore", "discover_sql", "probe_sql", "check_sql", "preview_sql_certificate",
     "list_sql_snapshots", "get_sql_restore_window", "restore_sql", "restore_sql_to_file",
     "list_sql_connections", "save_sql_connection", "delete_sql_connection", "list_relay_agents",
-    "list_pbs_servers", "save_pbs_server", "delete_pbs_server", "test_pbs_server",
+    "list_pbs_servers", "save_pbs_server", "delete_pbs_server", "test_pbs_server", "preview_pbs_certificate", "browse_pbs", "parse_pbs_repository",
     "generate_encryption_key", "import_encryption_key", "get_encryption_key", "clear_encryption_key",
     "get_notifications", "save_notifications", "get_metrics", "save_metrics", "test_notification",
   ]);
@@ -93,6 +93,11 @@
       case "sql_restore_window": return reply.window;
       case "sql_connections": return reply.connections;
       case "pbs_servers": return reply.servers;
+      case "pbs_certificate_preview": return reply.certificate;
+      case "pbs_browse": case "pbs_repository_parts": {
+        const {reply: _tag, ...view} = reply;
+        return view;
+      }
       case "relay_agents": return reply.agents;
       case "encryption_key": return reply.info;
       case "notifications": {
@@ -201,6 +206,7 @@
     useMachineCertificate: (revision) => settingsRequest("/api/settings/certificate/machine", "POST", { revision }),
     restart: (revision) => settingsRequest("/api/settings/restart", "POST", { revision }),
     test: () => settingsRequest("/api/settings/test", "POST", {}),
+    firewall: (revision) => settingsRequest("/api/settings/firewall", "POST", { revision }),
   };
   window.pbsgui = { invoke, Channel, ready, web: true, webSettings };
   // Exposed only in the Node test VM, never on a real browser window.

@@ -3,6 +3,27 @@
 These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
 This page describes implementation and test evidence, not a production deployment.
 
+Core 6 adds guided PBS setup in web, desktop and CLI: separate host/token fields,
+credential-free certificate preview and explicit acceptance, accessible datastore/
+namespace discovery and test-before-save. Advanced repository entry is retained.
+Console and browser Settings show deployment version/commit, generate the exact
+saved-port firewall command and retain it when automatic setup fails. Normal
+release validation is restored, including deferred Core 5 checks. Isolated SQL
+TDS/TLS tests verify pin decisions before LOGIN7; PBS TLS fixtures verify preview
+without credentials, discovery, secret redaction and IPv6 handling.
+
+Core 5 was explicitly expedited with test/security gates deferred. It added SQL
+certificate preview and accepted per-connection pins, and full fork-version
+installer filenames. Its two published ZIPs subsequently passed native package
+lifecycle checks; Core 6 runs the broader deferred regression/security gates.
+
+Core 7 is queued for mandatory local accounts across all three interfaces:
+Admin, Config and Read-only, with master-admin creation after access-key entry.
+Config edits settings/connections/jobs; Admin also runs backups/restores and
+manages users. These accounts are not included in Core 6. The separately queued
+[Core 9 specification]({{repo}}/blob/{{branch}}/docs/plans/CORE9-MINIMUM-SQL-BACKUP-CREDENTIALS.md)
+requires real restricted SQL/PBS backup/restore qualification before release.
+
 Core 4 adds standalone web-host Settings for listener/TLS/session/URL changes,
 separate certificate management, explicit listener restart and diagnostics. It
 also fixes SQL/PBS/job forms on HTTP origins that do not expose randomUUID.

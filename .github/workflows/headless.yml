@@ -31,6 +31,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+      - name: Compute deployment identity
+        shell: pwsh
+        run: |
+          $short=$env:GITHUB_SHA.Substring(0,7)
+          $base=(Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          "PBSGUI_BUILD=$base-headless.$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT-g$short" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PBSGUI_VERSION=$base" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Lint engine and interfaces
         run: cargo clippy --locked -p pbsgui-engine -p pbsgui-web -p pbsgui-cli -p pbsgui-core --all-targets -- -D warnings
       - name: Patched authentication protocol regressions

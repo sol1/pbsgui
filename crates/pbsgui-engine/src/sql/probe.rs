@@ -344,9 +344,15 @@ mod tests {
         let auth = SqlAuth::SqlLogin {
             username: "sa".into(),
         };
-        let mut c = super::connect(host, Some(port.parse().unwrap()), &auth, Some(&password))
-            .await
-            .unwrap();
+        let mut c = super::connect(
+            host,
+            Some(port.parse().unwrap()),
+            &auth,
+            Some(&password),
+            None,
+        )
+        .await
+        .unwrap();
         for sql in [
             "IF DB_ID('pbsgui_chain') IS NOT NULL DROP DATABASE pbsgui_chain",
             "CREATE DATABASE pbsgui_chain",

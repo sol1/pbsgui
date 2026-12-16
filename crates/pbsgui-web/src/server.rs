@@ -112,6 +112,7 @@ fn configured_router(config: Config, settings: Option<crate::settings::Context>)
         )
         .route("/api/settings/restart", post(crate::settings::restart))
         .route("/api/settings/test", post(crate::settings::test))
+        .route("/api/settings/firewall", post(crate::settings::firewall))
         .route("/api/request", post(engine_request))
         .route(
             "/health/live",

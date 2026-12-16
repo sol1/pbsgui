@@ -150,6 +150,66 @@ impl Drop for Fixture {
 
 #[tokio::test]
 #[ignore = "operational runner builds CLI and sets PBSGUI_CLI_BINARY"]
+async fn operational_guided_pbs_preview_discovery_and_saved_token_work_across_web_and_cli() {
+    let fixture = Fixture::start().await;
+    let pbs = crate::test_tls::Pbs::start(|request| {
+        if request.starts_with("GET /api2/json/admin/datastore HTTP") {
+            (200, json!({"data":[{"store":"backups"}]}))
+        } else if request.contains("/namespace?") {
+            (200, json!({"data":[{"ns":"team/project"}]}))
+        } else {
+            (200, json!({"data":{"Datastore.Backup":true}}))
+        }
+    })
+    .await;
+    let id = format!("ops-guided-{}", uuid::Uuid::new_v4());
+    let port = pbs.address.port();
+    let preview = fixture
+        .web_request(json!({"request":"preview_pbs_certificate","host":"127.0.0.1","port":port}))
+        .await;
+    assert_eq!(preview["certificate"]["sha256"], pbs.fingerprint());
+    assert!(pbs.requests.lock().unwrap().is_empty());
+    let connection = json!({"host":"127.0.0.1","port":port,"username":"backup","realm":"pbs","token_name":"pbsgui"});
+    let server = json!({"id":id,"name":"Guided fixture","repository":format!("backup@pbs!pbsgui@127.0.0.1:{port}:backups/team/project"),"fingerprint":pbs.fingerprint()});
+    let secret = "guided-fixture-secret-not-real";
+    let checked = fixture
+        .web_request(json!({"request":"test_pbs_server","server":server,"secret":secret}))
+        .await;
+    assert_eq!(checked["reply"], "finished");
+    assert_eq!(checked["success"], true, "{checked}");
+    assert_eq!(
+        fixture
+            .web_request(json!({"request":"save_pbs_server","server":server,"secret":secret}))
+            .await["reply"],
+        "saved"
+    );
+    let result = fixture.cli(&["pbs", "browse", &id]).await;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(!text.contains(secret));
+    let browse: Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(browse["datastores"], json!(["backups"]));
+    assert_eq!(browse["namespaces"], json!(["team/project"]));
+    let discovered=fixture.web_request(json!({"request":"browse_pbs","connection":connection,"fingerprint":pbs.fingerprint(),"secret":null,"server_id":id,"datastore":"backups"})).await;
+    assert_eq!(discovered["namespaces"], json!(["team/project"]));
+    let mut changed = connection;
+    changed["token_name"] = json!("different-token");
+    let rejected=fixture.web_request(json!({"request":"browse_pbs","connection":changed,"fingerprint":pbs.fingerprint(),"secret":null,"server_id":id,"datastore":"backups"})).await;
+    assert_eq!(rejected["reply"], "error");
+    assert!(!rejected.to_string().contains(secret));
+    assert!(fixture
+        .cli(&["--yes", "pbs", "delete", &id])
+        .await
+        .status
+        .success());
+}
+
+#[tokio::test]
+#[ignore = "operational runner builds CLI and sets PBSGUI_CLI_BINARY"]
 async fn operational_web_cli_share_real_engine_job_state_and_validation() {
     let fixture = Fixture::start().await;
     let job = super::job("ops-shared-job");

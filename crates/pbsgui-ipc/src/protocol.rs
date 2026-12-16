@@ -421,7 +421,7 @@ pub struct SqlCertificateTrust {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SqlCertificatePreview {
+pub struct CertificatePreview {
     pub server: String,
     pub port: u16,
     pub sha256: String,
@@ -431,6 +431,17 @@ pub struct SqlCertificatePreview {
     pub not_after: String,
     pub dns_names: Vec<String>,
     pub pem: String,
+}
+pub type SqlCertificatePreview = CertificatePreview;
+
+/// Guided PBS connection fields; contains no secret or repository syntax.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PbsSetup {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub realm: String,
+    pub token_name: String,
 }
 
 /// The detected deployment archetype of a SQL Server instance (probe result).
@@ -583,23 +594,36 @@ pub enum Request {
     ListJobs,
     /// Create or update a job (matched by id). Secrets live with the connections
     /// the job references, not the job.
-    SaveJob { job: Job },
+    SaveJob {
+        job: Job,
+    },
     /// Delete a job.
-    DeleteJob { id: String },
+    DeleteJob {
+        id: String,
+    },
     /// Run a saved job now; the engine streams progress until it finishes.
-    RunJob { id: String },
+    RunJob {
+        id: String,
+    },
     /// Cancel the in-flight run for a job, if one is running (best-effort): the
     /// PBS upload is dropped without finishing (so the partial snapshot is
     /// discarded) and a SQL VDI backup is aborted. A no-op if nothing is running.
-    CancelJob { id: String },
+    CancelJob {
+        id: String,
+    },
     /// List the jobs with a run currently in progress in the engine (started
     /// manually or by the scheduler), each with its latest progress. Lets a
     /// freshly opened GUI show a backup that is still running in the background.
     ListRunning,
     /// List snapshots for a job's backup group, by date/time.
-    ListSnapshots { job_id: String },
+    ListSnapshots {
+        job_id: String,
+    },
     /// List the files inside a snapshot's archive.
-    ListFiles { job_id: String, backup_time: i64 },
+    ListFiles {
+        job_id: String,
+        backup_time: i64,
+    },
     /// Restore a snapshot to `destination`. `files` is `None` for a full restore,
     /// or the selected paths for a partial restore. Streams progress.
     Restore {
@@ -660,10 +684,16 @@ pub enum Request {
         trust_server_certificate: Option<SqlCertificateTrust>,
     },
     /// List the PBS snapshots for one database of a SQL backup job, by date/time.
-    ListSqlSnapshots { job_id: String, database: String },
+    ListSqlSnapshots {
+        job_id: String,
+        database: String,
+    },
     /// Report the restore options for one database: the full restore points and,
     /// for a point-in-time job, the earliest/latest restorable instant.
-    GetSqlRestoreWindow { job_id: String, database: String },
+    GetSqlRestoreWindow {
+        job_id: String,
+        database: String,
+    },
     /// Restore a SQL database via VDI to `target_database` (the original name or a
     /// new one), at the given restore `point` (a full snapshot, or a moment in
     /// time replayed from a full plus its log chain). Streams progress.
@@ -706,10 +736,31 @@ pub enum Request {
         secret: Option<String>,
     },
     /// Delete a SQL connection and its stored secret.
-    DeleteSqlConnection { id: String },
+    DeleteSqlConnection {
+        id: String,
+    },
 
     /// List saved PBS servers (without secrets).
     ListPbsServers,
+    /// Inspect TLS without transmitting credentials or HTTP.
+    PreviewPbsCertificate {
+        host: String,
+        port: u16,
+    },
+    /// List destinations available to an API token after certificate acceptance.
+    BrowsePbs {
+        connection: PbsSetup,
+        fingerprint: String,
+        #[serde(default)]
+        secret: Option<String>,
+        #[serde(default)]
+        server_id: Option<String>,
+        #[serde(default)]
+        datastore: Option<String>,
+    },
+    ParsePbsRepository {
+        repository: String,
+    },
     /// Create or update a PBS server. `secret` (the token secret) is stored when
     /// present; `None` keeps any existing secret.
     SavePbsServer {
@@ -718,7 +769,9 @@ pub enum Request {
         secret: Option<String>,
     },
     /// Delete a PBS server and its stored secret.
-    DeletePbsServer { id: String },
+    DeletePbsServer {
+        id: String,
+    },
     /// Validate a PBS server: reachability, the pinned TLS fingerprint, that the
     /// token authenticates, and that it holds `Datastore.Backup` on the datastore
     /// (and namespace). `secret` is the typed token secret; `None` uses the stored
@@ -732,16 +785,25 @@ pub enum Request {
     /// Generate a fresh random encryption key for a job and store it under
     /// `enc:<job_id>`. Replies with the key (for the user to copy to a password
     /// manager) and its fingerprint. Fails if a key already exists.
-    GenerateEncryptionKey { job_id: String },
+    GenerateEncryptionKey {
+        job_id: String,
+    },
     /// Import an existing base64 encryption key for a job (to reuse one key
     /// across jobs or machines), storing it under `enc:<job_id>`. Replies with
     /// the key and fingerprint.
-    ImportEncryptionKey { job_id: String, key: String },
+    ImportEncryptionKey {
+        job_id: String,
+        key: String,
+    },
     /// Reveal a job's stored encryption key (to copy it again), or report that
     /// none is stored.
-    GetEncryptionKey { job_id: String },
+    GetEncryptionKey {
+        job_id: String,
+    },
     /// Delete a job's stored encryption key.
-    ClearEncryptionKey { job_id: String },
+    ClearEncryptionKey {
+        job_id: String,
+    },
 
     /// Get the global notification settings (without secrets; flags report which
     /// secrets are stored).
@@ -757,12 +819,16 @@ pub enum Request {
     },
     /// Send a test notification through one channel, using the saved settings and
     /// secrets, and report the outcome.
-    TestNotification { channel: NotifyChannel },
+    TestNotification {
+        channel: NotifyChannel,
+    },
 
     /// Get the Prometheus metrics exporter settings.
     GetMetrics,
     /// Save the metrics settings and (re)start or stop the exporter accordingly.
-    SaveMetrics { settings: MetricsSettings },
+    SaveMetrics {
+        settings: MetricsSettings,
+    },
 
     /// List the relay agents configured on this machine (the proxy role) and
     /// whether each is currently connected. Empty when this install is not a
@@ -820,6 +886,20 @@ pub enum Reply {
     /// Reply to [`Request::ListPbsServers`].
     PbsServers {
         servers: Vec<PbsServer>,
+    },
+    PbsCertificatePreview {
+        certificate: CertificatePreview,
+    },
+    PbsBrowse {
+        datastores: Vec<String>,
+        namespaces: Vec<String>,
+        selected_datastore: Option<String>,
+        warnings: Vec<String>,
+    },
+    PbsRepositoryParts {
+        connection: PbsSetup,
+        datastore: String,
+        namespace: Option<String>,
     },
     /// Reply to the encryption-key requests. `info` is `None` when the job has
     /// no stored key (a `GetEncryptionKey` miss, or after `ClearEncryptionKey`).
@@ -887,6 +967,9 @@ impl Reply {
                 | Reply::SqlRestoreWindow { .. }
                 | Reply::SqlConnections { .. }
                 | Reply::PbsServers { .. }
+                | Reply::PbsCertificatePreview { .. }
+                | Reply::PbsBrowse { .. }
+                | Reply::PbsRepositoryParts { .. }
                 | Reply::EncryptionKey { .. }
                 | Reply::Notifications { .. }
                 | Reply::Metrics { .. }

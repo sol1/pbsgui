@@ -90,11 +90,18 @@ function Test-OperationalPackage([string]$ArchivePath) {
     $config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
     Assert-Operational (-not (Get-Content -LiteralPath $configFile -Raw).Contains($key)) 'Configuration persisted the raw access key.'
     $show = Invoke-OperationalTool $configExe @('--config',$configFile,'show')
+    $deployment = [regex]::Match($show.Stdout, '(?m)^Deployment: (.+)\r?$').Groups[1].Value.Trim()
+    Assert-Operational (-not [string]::IsNullOrWhiteSpace($deployment)) 'Configuration did not identify its deployment version.'
     Assert-Operational (-not $show.Stdout.Contains($key) -and -not $show.Stdout.Contains($config.access_key_hash)) 'Show command exposed access credentials.'
     $config.listen = "127.0.0.1:$(Get-OperationalPort)"
     $config.public_url = "http://$($config.listen)"
     $config.engine_socket = 'pbsgui-ops-intentionally-missing-' + [Guid]::NewGuid().ToString('N')
     $config | ConvertTo-Json | Set-Content -LiteralPath $configFile -Encoding utf8
+    $listenerPort = ([Net.IPEndPoint]::Parse($config.listen)).Port
+    $manualFirewall = "New-NetFirewallRule -DisplayName 'PBSGui web $listenerPort' -Direction Inbound -Protocol TCP -LocalPort $listenerPort -Action Allow"
+    $configFirewall = Invoke-OperationalTool $configExe @('--config',$configFile,'firewall','--show-command')
+    Assert-Operational ($configFirewall.Stdout.StartsWith('# Run in elevated PowerShell on ')) 'Configuration firewall output is not a runnable PowerShell script.'
+    Assert-Operational ($configFirewall.Stdout.Contains($manualFirewall)) 'Configuration firewall command did not use the saved listener port.'
     $client = [Net.Http.HttpClient]::new([Net.Http.HttpClientHandler]::new())
     $client.Timeout = [TimeSpan]::FromSeconds(5)
     $web = $null
@@ -112,6 +119,8 @@ function Test-OperationalPackage([string]$ArchivePath) {
         $settingsResponse=Invoke-OperationalHttp $client GET "$url/api/settings" '' $headers
         Assert-Operational ($settingsResponse.Status -eq 200) 'Packaged host is missing authenticated web settings.'
         $settings=$settingsResponse.Body | ConvertFrom-Json
+        Assert-Operational ($settings.deployment_version -eq $deployment) 'Browser and console deployment identities differ.'
+        Assert-Operational ($settings.firewall_command -eq $manualFirewall) 'Browser firewall command did not use the saved listener port.'
         Assert-Operational ($settings.can_restart -and $settings.active.listen -eq $config.listen -and -not $settings.active.enforce_tls) 'Packaged settings do not describe the active HTTP listener.'
         Assert-Operational (-not $settingsResponse.Body.Contains($key) -and -not $settingsResponse.Body.Contains($config.access_key_hash)) 'Web settings exposed administrator credentials.'
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 200) 'Authenticated API access failed.'

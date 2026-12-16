@@ -202,9 +202,6 @@ jobs:
         run: ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version $env:GITHUB_REF_NAME
 
       - name: Test release package listeners and configuration diagnostics
-        # One explicitly selected fork prerelease can defer package validation.
-        # Clear the repository variable before the subsequent validated release.
-        if: github.repository != 'cormierconsulting/pbsgui' || github.ref_name != vars.PBSGUI_EXPEDITED_RELEASE_TAG
         shell: pwsh
         run: |
           foreach ($package in Get-ChildItem dist/*.zip) {
@@ -245,7 +242,7 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: pbsgui ${{ github.ref_name }}
-          body_path: ${{ github.ref_name == vars.PBSGUI_EXPEDITED_RELEASE_TAG && '.github/RELEASE_NOTES_EXPEDITED.md' || '.github/RELEASE_NOTES.md' }}
+          body_path: .github/RELEASE_NOTES.md
           # Append the auto-generated commit/PR list since the previous tag.
           generate_release_notes: true
           # Mark a semver prerelease tag as a pre-release, so it is not flagged

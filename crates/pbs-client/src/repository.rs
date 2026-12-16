@@ -26,6 +26,14 @@ use crate::error::PbsError;
 /// Default PBS API / backup protocol port.
 pub const DEFAULT_PORT: u16 = 8007;
 
+pub(crate) fn authority(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 /// A parsed PBS repository reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
@@ -104,7 +112,7 @@ fn parse_host_part(rest: &str) -> Result<(Option<String>, Option<u16>, String), 
                 PbsError::InvalidRepository(format!("expected ':' after ']' in {rest:?}"))
             })?;
         let (port, datastore) = split_port_datastore(tail, rest)?;
-        return Ok((Some(format!("[{host}]")), port, datastore));
+        return Ok((Some(host.to_string()), port, datastore));
     }
 
     let parts: Vec<&str> = rest.split(':').collect();
@@ -144,7 +152,11 @@ impl fmt::Display for Repository {
             write!(f, "{auth}@")?;
         }
         if let Some(host) = &self.host {
-            write!(f, "{host}")?;
+            if host.contains(':') && !host.starts_with('[') {
+                write!(f, "[{host}]")?;
+            } else {
+                write!(f, "{host}")?;
+            }
             if let Some(port) = self.port {
                 write!(f, ":{port}")?;
             }
@@ -173,6 +185,15 @@ mod tests {
         assert_eq!(r.host, None);
         assert_eq!(r.datastore, "backups");
         assert_eq!(r.port(), DEFAULT_PORT);
+    }
+
+    #[test]
+    fn ipv6_display_and_http_authorities_remain_parseable() {
+        let original = "u@pbs!token@[::1]:8007:store/team";
+        assert_eq!(parse(original).to_string(), original);
+        assert_eq!(parse(original).host.as_deref(), Some("::1"));
+        assert_eq!(authority("::1", 8007), "[::1]:8007");
+        assert_eq!(authority("pbs.example", 8007), "pbs.example:8007");
     }
 
     #[test]
@@ -211,7 +232,7 @@ mod tests {
     #[test]
     fn ipv6_host() {
         let r = parse("[2001:db8::1]:backups");
-        assert_eq!(r.host.as_deref(), Some("[2001:db8::1]"));
+        assert_eq!(r.host.as_deref(), Some("2001:db8::1"));
         assert_eq!(r.port, None);
         assert_eq!(r.datastore, "backups");
     }
@@ -220,7 +241,7 @@ mod tests {
     fn ipv6_host_with_port_and_auth() {
         let r = parse("root@pam@[2001:db8::1]:8007:backups");
         assert_eq!(r.auth_id.as_deref(), Some("root@pam"));
-        assert_eq!(r.host.as_deref(), Some("[2001:db8::1]"));
+        assert_eq!(r.host.as_deref(), Some("2001:db8::1"));
         assert_eq!(r.port, Some(8007));
         assert_eq!(r.datastore, "backups");
     }

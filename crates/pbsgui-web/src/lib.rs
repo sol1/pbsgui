@@ -1,5 +1,6 @@
 pub mod config;
 pub mod diagnostics;
+pub mod firewall;
 pub mod server;
 #[cfg(windows)]
 mod service;
@@ -9,6 +10,10 @@ pub mod tls;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use config::Config;
+/// The deployed executable's build, independent of numeric installer metadata.
+pub fn deployment_version() -> &'static str {
+    option_env!("PBSGUI_BUILD").unwrap_or(concat!("development (", env!("CARGO_PKG_VERSION"), ")"))
+}
 use std::{
     io::{self, Write},
     path::PathBuf,
@@ -16,7 +21,7 @@ use std::{
 
 #[derive(Parser)]
 #[command(
-    version,
+    version = deployment_version(),
     about = "PBSGui headless web interface and console configuration"
 )]
 struct Cli {
@@ -29,6 +34,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Show the configured port's PowerShell rule, or explicitly try enabling it.
+    Firewall {
+        #[arg(long, conflicts_with = "show_command")]
+        try_enable: bool,
+        #[arg(long)]
+        show_command: bool,
+    },
     /// Run the web interface in the foreground.
     Serve,
     /// Interactive console to configure and manage the web interface.
@@ -130,6 +142,23 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         Command::Serve
     });
     match command {
+        Command::Firewall { try_enable, .. } => {
+            let port = Config::load(&path)?.listen.port();
+            println!(
+                "# Run in elevated PowerShell on {}:\n{}",
+                firewall::target_server(),
+                firewall::command(port)
+            );
+            if try_enable {
+                let report = firewall::try_enable(port).await;
+                println!("{}", report.message);
+                anyhow::ensure!(
+                    report.success,
+                    "Automatic firewall configuration failed; use the command above."
+                );
+            }
+            Ok(())
+        }
         Command::Serve => server::serve_config(path).await,
         Command::Configure => configure(&path).await,
         Command::Show => {
@@ -262,6 +291,7 @@ fn print_key(key: &str) {
 }
 
 fn show(c: &Config) {
+    println!("Deployment: {}", deployment_version());
     println!("Enabled: {}\nListen: {}\nEnforce TLS: {}\nRestrict public URL: {}\nBrowser URL hint: {}\nTLS certificate: {}\nPrivate key: {}\nSession: {} minutes\nEngine socket: {}\nAccess key: configured", c.enabled, c.listen, c.enforce_tls, c.restrict_public_url, c.public_url,
         c.certificate.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "automatic machine certificate (generated when TLS starts)".into()),
         c.private_key.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "none".into()), c.session_minutes, c.engine_socket);
@@ -308,6 +338,7 @@ fn absolute_file(path: PathBuf) -> anyhow::Result<PathBuf> {
 }
 
 async fn configure(path: &std::path::Path) -> anyhow::Result<()> {
+    println!("Deployment: {}", deployment_version());
     println!("PBSGui web configuration — {}", path.display());
     if !path.exists() {
         println!("Create initial all-interface HTTP configuration and administrator access key.");
@@ -317,7 +348,7 @@ async fn configure(path: &std::path::Path) -> anyhow::Result<()> {
         print_key(&key);
     }
     loop {
-        println!("\n1 Show settings\n2 Configure listener, TLS enforcement and sessions\n3 Rotate access key\n4 Enable / disable web interface\n5 Install web service\n6 Start web service\n7 Stop web service\n8 Restart web service\n9 Service status\n10 Remove web service\n11 Install certificate\n12 Use automatic machine certificate\n13 Test running web interface\n14 Test configuration and port availability before startup\n15 Show certificate fingerprint\n0 Exit");
+        println!("\n1 Show settings\n2 Configure listener, TLS enforcement and sessions\n3 Rotate access key\n4 Enable / disable web interface\n5 Install web service\n6 Start web service\n7 Stop web service\n8 Restart web service\n9 Service status\n10 Remove web service\n11 Install certificate\n12 Use automatic machine certificate\n13 Test running web interface\n14 Test configuration and port availability before startup\n15 Show certificate fingerprint\n16 Show configured-port firewall command\n17 Try to enable configured port (Domain/Private)\n0 Exit");
         let choice = prompt("Choice", "0")?;
         let result: anyhow::Result<()> = async {
             match choice.as_str() {
@@ -408,6 +439,18 @@ async fn configure(path: &std::path::Path) -> anyhow::Result<()> {
                     report.print(false)?;
                 }
                 "15" => show_certificate(&Config::load(path)?, path)?,
+                "16" | "17" => {
+                    let port = Config::load(path)?.listen.port();
+                    println!(
+                        "# Run in elevated PowerShell on {}:\n{}",
+                        firewall::target_server(),
+                        firewall::command(port)
+                    );
+                    if choice == "17" {
+                        let report = firewall::try_enable(port).await;
+                        println!("{}", report.message);
+                    }
+                }
                 _ => anyhow::bail!("choose a menu entry"),
             }
             Ok(())

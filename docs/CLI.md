@@ -51,6 +51,29 @@ the saved secret. Save confirmations occur after entering the form. Deletes,
 key replacement/deletion, service changes and restores have separate confirmations.
 SQL instance restores use **WITH REPLACE**, including overwriting an existing target.
 
+## Guided PBS and SQL connections
+
+`pbs add` and `pbs edit ID` default to guided setup: enter host, port, PBS user,
+realm and token name separately; preview and explicitly accept the certificate;
+enter the hidden token secret; select an accessible datastore and namespace;
+then test backup permissions before saving. Verify the fingerprint independently.
+An expired or self-signed certificate can be accepted; subsequent connections
+must match its fingerprint. The preview sends no token credentials.
+Changing the server/token identity requires the token secret again. Advanced
+manual repository entry remains available for legacy connections and offline edits.
+
+```powershell
+pbsgui-cli pbs certificate pbs.example.internal --port 8007
+pbsgui-cli pbs browse PBS-ID
+pbsgui-cli pbs browse PBS-ID --datastore backups
+pbsgui-cli sql certificate SQL01 --port 1433
+```
+
+SQL forms offer **Trust server certificate** with preview and explicit acceptance.
+Normal CA/hostname validation remains the default. Acceptance pins the exact
+certificate before SQL login; changed certificates fail before credentials are sent.
+The trust record is shared with web and desktop connection forms and backup jobs.
+
 ## Scriptable commands
 
 ### Engine firewall helper
@@ -101,8 +124,8 @@ accepted before the group, for example `pbsgui-cli --json jobs list`.
 | --- | --- |
 | `status` | Engine connectivity and currently running jobs |
 | `jobs` | `list`, `get ID`, `create`, `edit ID`, `schedule ID`, `save --file FILE`, `delete ID`, `run ID`, `cancel ID`, `running`, `watch` |
-| `pbs` | `list`, `get ID`, `add`, `edit ID`, `save --file FILE`, `delete ID`, `test ID` |
-| `sql` | `list`, `get ID`, `add`, `edit ID`, `save --file FILE`, `delete ID`, `discover`, `probe ID`, `check ID` |
+| `pbs` | `list`, `get ID`, `add`, `edit ID`, `save --file FILE`, `delete ID`, `test ID`, `certificate HOST [--port N]`, `browse ID [--datastore NAME]` |
+| `sql` | `list`, `get ID`, `add`, `edit ID`, `save --file FILE`, `delete ID`, `discover`, `probe ID`, `check ID`, `certificate HOST [--port N]` |
 | `snapshots` | `list JOB [--database DB]`, `files JOB --backup-time TIME`, `window JOB DB` |
 | `restore` | `files`, `sql`, `sql-files` |
 | `keys` | `show JOB`, `generate JOB --reveal`, `import JOB`, `clear JOB` |

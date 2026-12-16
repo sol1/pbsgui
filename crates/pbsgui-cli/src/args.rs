@@ -140,6 +140,20 @@ pub struct Secret {
 
 #[derive(Subcommand)]
 pub enum Pbs {
+    /// Preview the PBS TLS certificate without sending credentials.
+    Certificate {
+        host: String,
+        #[arg(long, default_value_t = 8007)]
+        port: u16,
+    },
+    /// List accessible destinations using a saved connection's token and pin.
+    Browse {
+        id: String,
+        #[arg(long)]
+        datastore: Option<String>,
+        #[command(flatten)]
+        secret: Secret,
+    },
     List,
     Get {
         id: String,

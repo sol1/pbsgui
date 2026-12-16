@@ -77,6 +77,7 @@ async fn settings_are_authenticated_redacted_validated_and_staged_with_concurren
         ("POST", "/api/settings/certificate/machine"),
         ("POST", "/api/settings/restart"),
         ("POST", "/api/settings/test"),
+        ("POST", "/api/settings/firewall"),
     ] {
         assert_eq!(
             call(&app, method, route, None, json!({})).await.0,
@@ -90,6 +91,11 @@ async fn settings_are_authenticated_redacted_validated_and_staged_with_concurren
     assert!(!view.to_string().contains("private_key"));
     assert_eq!(view["certificate"]["mode"], "machine");
     assert_eq!(view["restart_required"], false);
+    assert_eq!(view["deployment_version"], pbsgui_web::deployment_version());
+    assert_eq!(view["firewall_command"],"New-NetFirewallRule -DisplayName 'PBSGui web 8079' -Direction Inbound -Protocol TCP -LocalPort 8079 -Action Allow");
+    assert!(view["firewall_target"]
+        .as_str()
+        .is_some_and(|name| !name.is_empty()));
     let mut no_header = request("PUT", "/api/settings", Some(&cookie), update(&view));
     no_header.headers_mut().remove("x-pbsgui-client");
     assert_eq!(
@@ -116,8 +122,10 @@ async fn settings_are_authenticated_redacted_validated_and_staged_with_concurren
     let mut input = update(&view);
     input["session_minutes"] = json!(90);
     input["enforce_tls"] = json!(true);
+    input["listen"] = json!("0.0.0.0:8585");
     let (status, saved) = call(&app, "PUT", "/api/settings", Some(&cookie), input.clone()).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["firewall_command"],"New-NetFirewallRule -DisplayName 'PBSGui web 8585' -Direction Inbound -Protocol TCP -LocalPort 8585 -Action Allow");
     assert_eq!(saved["active"]["session_minutes"], 30);
     assert_eq!(saved["active"]["enforce_tls"], false);
     assert_eq!(saved["saved"]["enforce_tls"], true);

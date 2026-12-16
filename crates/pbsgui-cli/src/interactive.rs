@@ -441,16 +441,189 @@ pub(crate) async fn pbs(client: &Client, existing: Option<PbsServer>) -> anyhow:
         fingerprint: String::new(),
     });
     server.name = required("Connection name", &server.name)?;
-    server.repository = required(
-        "PBS repository (user@realm!token@host:8007:datastore)",
-        &server.repository,
+    let guided = yes(
+        "Use guided PBS setup? (no = Advanced repository entry)",
+        true,
     )?;
-    server.fingerprint = required("TLS SHA-256 fingerprint", &server.fingerprint)?;
-    let secret = hidden("PBS token secret")?;
+    let secret = if guided {
+        let parsed = if is_new {
+            None
+        } else {
+            match client
+                .query(Request::ParsePbsRepository {
+                    repository: server.repository.clone(),
+                })
+                .await
+            {
+                Ok(Reply::PbsRepositoryParts {
+                    connection,
+                    datastore,
+                    namespace,
+                }) => Some((connection, datastore, namespace)),
+                _ => None,
+            }
+        };
+        let mut connection = parsed
+            .as_ref()
+            .map(|value| value.0.clone())
+            .unwrap_or(PbsSetup {
+                host: String::new(),
+                port: 8007,
+                username: String::new(),
+                realm: "pbs".into(),
+                token_name: "pbsgui".into(),
+            });
+        connection.host = required("PBS hostname or IP", &connection.host)?;
+        connection.port = number("PBS HTTPS port", connection.port.into(), 1, 65535)? as u16;
+        connection.username = required("API token user", &connection.username)?;
+        connection.realm = required(
+            "Realm (pbs, pam or your configured realm)",
+            &connection.realm,
+        )?;
+        connection.token_name = required("API token name", &connection.token_name)?;
+        let certificate = match client
+            .query(Request::PreviewPbsCertificate {
+                host: connection.host.clone(),
+                port: connection.port,
+            })
+            .await?
+        {
+            Reply::PbsCertificatePreview { certificate } => certificate,
+            _ => bail!("Engine returned no PBS certificate"),
+        };
+        document(&certificate, false)?;
+        if !confirm("Compare this fingerprint with PBS, then accept this exact certificate?")? {
+            bail!("Certificate not accepted; connection unchanged");
+        }
+        server.fingerprint = certificate.sha256;
+        let secret =
+            hidden("API token secret (blank keeps the saved secret for the same server/identity)")?;
+        if secret.is_none() && parsed.as_ref().is_none_or(|value| value.0 != connection) {
+            bail!("Enter the token secret for this server and token identity");
+        }
+        let response = client
+            .query(Request::BrowsePbs {
+                connection: connection.clone(),
+                fingerprint: server.fingerprint.clone(),
+                secret: secret.clone(),
+                server_id: (!is_new).then(|| server.id.clone()),
+                datastore: None,
+            })
+            .await?;
+        let (stores, mut namespaces, selected, mut warnings) = match response {
+            Reply::PbsBrowse {
+                datastores,
+                namespaces,
+                selected_datastore,
+                warnings,
+            } => (datastores, namespaces, selected_datastore, warnings),
+            _ => bail!("Engine returned no PBS destinations"),
+        };
+        let prior_store = parsed.as_ref().map(|value| value.1.as_str()).unwrap_or("");
+        let datastore = if !stores.is_empty() && yes("Select a listed datastore?", true)? {
+            select(
+                "PBS datastore",
+                &stores
+                    .into_iter()
+                    .map(|name| (name.clone(), name))
+                    .collect::<Vec<_>>(),
+                prior_store,
+            )?
+        } else {
+            required("Datastore name", prior_store)?
+        };
+        if selected.as_deref() != Some(datastore.as_str()) {
+            if let Reply::PbsBrowse {
+                namespaces: values,
+                warnings: notes,
+                ..
+            } = client
+                .query(Request::BrowsePbs {
+                    connection: connection.clone(),
+                    fingerprint: server.fingerprint.clone(),
+                    secret: secret.clone(),
+                    server_id: (!is_new).then(|| server.id.clone()),
+                    datastore: Some(datastore.clone()),
+                })
+                .await?
+            {
+                namespaces = values;
+                warnings = notes;
+            }
+        }
+        for warning in warnings {
+            println!("{}", safe(&warning));
+        }
+        let previous = parsed
+            .as_ref()
+            .and_then(|value| value.2.as_deref())
+            .unwrap_or("");
+        let namespace = if !namespaces.is_empty() && yes("Select a listed namespace?", true)? {
+            select(
+                "PBS namespace",
+                &namespaces
+                    .into_iter()
+                    .map(|name| {
+                        (
+                            name.clone(),
+                            if name.is_empty() {
+                                "Root namespace".into()
+                            } else {
+                                name
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+                previous,
+            )?
+        } else {
+            ask("Namespace (blank root; '-' clears)", previous)?
+        };
+        let host = connection
+            .host
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        let host = if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
+        server.repository = format!(
+            "{}@{}!{}@{}:{}:{}{}",
+            connection.username,
+            connection.realm,
+            connection.token_name,
+            host,
+            connection.port,
+            datastore,
+            if namespace.is_empty() {
+                String::new()
+            } else {
+                format!("/{namespace}")
+            }
+        );
+        secret
+    } else {
+        server.repository = required(
+            "PBS repository (user@realm!token@host:8007:datastore)",
+            &server.repository,
+        )?;
+        server.fingerprint = required("TLS SHA-256 fingerprint", &server.fingerprint)?;
+        hidden("PBS token secret")?
+    };
     if is_new && secret.is_none() {
         bail!("a new PBS connection needs its token secret");
     }
     if confirm("Save PBS connection?")? {
+        if guided {
+            client
+                .execute(Request::TestPbsServer {
+                    server: server.clone(),
+                    secret: secret.clone(),
+                })
+                .await?;
+        }
         client
             .execute(Request::SavePbsServer { server, secret })
             .await?;

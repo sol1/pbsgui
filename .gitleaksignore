@@ -1,0 +1,3 @@
+# Cargo workspace excludes: vendor/winauth and vendor/tiberius are directory names.
+# This exact historical finding contains no credential; retain all other scanning.
+aae13cf79873219c74df62a32da0ec656e72140a:Cargo.toml:generic-api-key:12

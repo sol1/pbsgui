@@ -81,6 +81,17 @@ async fn demo_handler(request: Request, mut responder: Responder) {
                 .send(&Reply::Snapshots { snapshots: vec![] })
                 .await;
         }
+        Request::PreviewSqlCertificate { .. }
+        | Request::PreviewPbsCertificate { .. }
+        | Request::ParsePbsRepository { .. }
+        | Request::BrowsePbs { .. } => {
+            let _ = responder
+                .send(&Reply::Error {
+                    message: "certificate/discovery requests use the engine integration fixture"
+                        .into(),
+                })
+                .await;
+        }
         Request::GetSqlRestoreWindow { .. } => {
             let _ = responder
                 .send(&Reply::SqlRestoreWindow {

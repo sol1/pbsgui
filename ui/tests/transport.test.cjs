@@ -68,6 +68,19 @@ test("preserves frontend reply shapes and surfaces engine failures", async () =>
   assert.throws(() => resultFor({ reply: "finished", success: false, message: "access denied" }), /access denied/);
 });
 
+test("guided PBS maps typed replies and arguments without changing credentials", async () => {
+  const { requestFor, resultFor } = await browser();
+  const connection = {host:"::1",port:8007,username:"backup",realm:"pbs",token_name:"token"};
+  const request = requestFor("browse_pbs", {connection, serverId:"saved", fingerprint:"a".repeat(64), secret:null, datastore:"backups"});
+  assert.equal(request.server_id, "saved");
+  assert.equal(request.connection, connection);
+  assert.equal(request.secret, null);
+  const certificate = {sha256:"a".repeat(64)};
+  assert.equal(resultFor({reply:"pbs_certificate_preview",certificate}),certificate);
+  assert.deepEqual(JSON.parse(JSON.stringify(resultFor({reply:"pbs_repository_parts",connection,datastore:"backups",namespace:"team"}))),{connection,datastore:"backups",namespace:"team"});
+  assert.equal(resultFor({reply:"pbs_browse",datastores:["backups"],namespaces:["team"],warnings:[]}).namespaces[0],"team");
+});
+
 test("streams split NDJSON replies to the existing progress channel", async () => {
   const api = await browser([stream([
     '{"reply":"accepted","job_id":"j"}\n{"reply":"pro',

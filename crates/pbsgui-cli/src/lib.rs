@@ -107,6 +107,36 @@ pub async fn run() -> anyhow::Result<()> {
             },
         },
         Command::Pbs { action } => match action {
+            Pbs::Certificate { host, port } => {
+                client
+                    .execute(Request::PreviewPbsCertificate { host, port })
+                    .await?;
+            }
+            Pbs::Browse {
+                id,
+                datastore,
+                secret,
+            } => {
+                let server = get_pbs(&client, &id).await?;
+                let connection = match client
+                    .query(Request::ParsePbsRepository {
+                        repository: server.repository,
+                    })
+                    .await?
+                {
+                    Reply::PbsRepositoryParts { connection, .. } => connection,
+                    _ => bail!("Engine returned no PBS connection fields"),
+                };
+                client
+                    .execute(Request::BrowsePbs {
+                        connection,
+                        fingerprint: server.fingerprint,
+                        secret: secret.read("PBS token secret", false)?,
+                        server_id: Some(id),
+                        datastore,
+                    })
+                    .await?;
+            }
             Pbs::List => {
                 client.execute(Request::ListPbsServers).await?;
             }
