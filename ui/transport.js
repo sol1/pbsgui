@@ -2,10 +2,7 @@
 // about IPC versus HTTP. A browser's file picker cannot select server paths.
 (function () {
   "use strict";
-  if (window.__TAURI__?.core) {
-    window.pbsgui = { ...window.__TAURI__.core, ready: Promise.resolve(), web: false };
-    return;
-  }
+  const native = window.__TAURI__?.core;
 
   class Channel { onmessage = () => {}; }
   const STREAMING = new Set(["run_job", "restore", "restore_sql", "restore_sql_to_file"]);
@@ -17,12 +14,27 @@
     "list_pbs_servers", "save_pbs_server", "delete_pbs_server", "test_pbs_server", "preview_pbs_certificate", "browse_pbs", "parse_pbs_repository",
     "generate_encryption_key", "import_encryption_key", "get_encryption_key", "clear_encryption_key",
     "get_notifications", "save_notifications", "get_metrics", "save_metrics", "test_notification",
+    "list_users", "save_user", "delete_user", "change_password",
   ]);
   let loginPending;
   let firstLogin;
+  let initialized = true;
+  let setupKey = null;
   const ready = new Promise((resolve) => { firstLogin = resolve; });
 
   async function api(path, options = {}) {
+    if (native && path === "/api/session") {
+      let result;
+      if (options.method === "DELETE") { await native.invoke("app_auth", {request:{request:"auth_logout"}}); return new Response(null,{status:204}); }
+      if (options.method === "POST") {
+        const value=JSON.parse(options.body); const action=value.action || "login";
+        const request=action==="unlock"?{request:"auth_unlock",key:value.key}:action==="bootstrap"?{request:"auth_bootstrap",key:value.key,username:value.username,password:value.password}:{request:"auth_login",username:value.username,password:value.password};
+        result=await native.invoke("app_auth",{request});
+      } else {
+        try {result=await native.invoke("app_auth",{request:{request:"auth_whoami"}});} catch {result=await native.invoke("app_auth",{request:{request:"auth_status"}});}
+      }
+      return new Response(JSON.stringify(result));
+    }
     const response = await fetch(path, {
       credentials: "same-origin",
       ...options,
@@ -40,8 +52,16 @@
   }
 
   function showLogin() {
+    document.body.classList.add("app-locked");
     document.getElementById("web-login").classList.remove("hidden");
-    document.getElementById("web-key").focus();
+    const unlocking=!initialized && setupKey===null;
+    document.getElementById("app-key-label").classList.toggle("hidden",!unlocking);
+    document.getElementById("app-account-fields").classList.toggle("hidden",unlocking);
+    document.getElementById("app-confirm-label").classList.toggle("hidden",initialized);
+    document.getElementById("app-login-help").textContent=unlocking?"Enter the initial access key from pbsgui-config to begin master administrator setup.":!initialized?"Create the master administrator. A username and password are required before application access.":"Sign in with your local application username and password.";
+    document.getElementById("web-login-title").textContent=initialized?"Sign in to PBSGui":"Set up PBSGui";
+    document.getElementById("web-login-submit").textContent=unlocking?"Continue":!initialized?"Create master administrator":"Sign in";
+    document.getElementById(unlocking?"web-key":"app-username").focus();
     if (!loginPending) {
       loginPending = new Promise((resolve) => {
         document.getElementById("web-login-form").onsubmit = async (event) => {
@@ -52,9 +72,21 @@
           submit.disabled = true;
           error.textContent = "";
           try {
-            await api("/api/session", { method: "POST", body: JSON.stringify({ key: key.value }) });
+            if (!initialized && setupKey===null) {
+              await api("/api/session",{method:"POST",body:JSON.stringify({action:"unlock",key:key.value})});
+              setupKey=key.value;key.value="";showLogin();return;
+            }
+            const username=document.getElementById("app-username").value.trim();
+            const password=document.getElementById("app-login-password").value;
+            if (!username || !password) throw new Error("Enter username and password.");
+            if (!initialized && password!==document.getElementById("app-confirm-password").value) throw new Error("Passwords do not match.");
+            const response=await api("/api/session", { method: "POST", body: JSON.stringify({ action:initialized?"login":"bootstrap", key:setupKey||"",username,password }) });
+            const state=await response.json(); if (!state.authenticated || !state.user) throw new Error("Username/password sign-in was not confirmed.");
+            window.pbsgui.user=state.user; initialized=true;setupKey=null;
+            document.getElementById("app-login-password").value="";document.getElementById("app-confirm-password").value="";
             key.value = "";
             document.getElementById("web-login").classList.add("hidden");
+            document.body.classList.remove("app-locked");
             loginPending = null;
             firstLogin();
             resolve();
@@ -93,6 +125,8 @@
       case "sql_restore_window": return reply.window;
       case "sql_connections": return reply.connections;
       case "pbs_servers": return reply.servers;
+      case "users": return reply.users;
+      case "auth_user": return reply.user;
       case "pbs_certificate_preview": return reply.certificate;
       case "pbs_browse": case "pbs_repository_parts": {
         const {reply: _tag, ...view} = reply;
@@ -116,6 +150,10 @@
   async function invoke(command, args = {}) {
     await ready;
     if (loginPending) await loginPending;
+    if (native) {
+      if (COMMANDS.has(command) && !STREAMING.has(command)) return resultFor(await native.invoke("app_request",{request:requestFor(command,args)}));
+      return native.invoke(command,args);
+    }
     if (command.startsWith("pick_")) {
       return serverPath(command);
     }
@@ -208,16 +246,16 @@
     test: () => settingsRequest("/api/settings/test", "POST", {}),
     firewall: (revision) => settingsRequest("/api/settings/firewall", "POST", { revision }),
   };
-  window.pbsgui = { invoke, Channel, ready, web: true, webSettings };
+  window.pbsgui = { invoke, Channel:native?.Channel || Channel, ready, web: !native, ...(native?{}:{webSettings}), user:null, signOut:async()=>{try{await api("/api/session",{method:"DELETE"});}finally{location.reload();}} };
   // Exposed only in the Node test VM, never on a real browser window.
   if (typeof module !== "undefined") module.exports = { requestFor, resultFor, invoke, webSettings };
   window.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("web-signout").classList.remove("hidden");
     document.getElementById("web-signout").onclick = async () => {
-      try { await api("/api/session", { method: "DELETE" }); location.reload(); }
+      try { await window.pbsgui.signOut(); }
       catch (error) { document.getElementById("web-login-error").textContent = error.message; showLogin(); }
     };
-    try { await api("/api/session"); firstLogin(); }
-    catch { showLogin(); }
+    try { const state=await (await api("/api/session")).json(); if (state.authenticated && state.user) {window.pbsgui.user=state.user;document.body.classList.remove("app-locked");firstLogin();}else{initialized=state.initialized!==false;showLogin();} }
+    catch (error) { document.getElementById("web-login-error").textContent=String(error);showLogin(); }
   });
 })();

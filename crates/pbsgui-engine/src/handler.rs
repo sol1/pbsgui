@@ -30,6 +30,25 @@ const SQL_BACKUP_TYPE: &str = "host";
 /// Handle one IPC request against the shared job store.
 pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Responder) {
     match request {
+        Request::AuthStatus
+        | Request::AuthUnlock { .. }
+        | Request::AuthLogin { .. }
+        | Request::AuthBootstrap { .. }
+        | Request::Authenticated { .. }
+        | Request::AuthWhoami
+        | Request::AuthLogout
+        | Request::ListUsers
+        | Request::SaveUser { .. }
+        | Request::DeleteUser { .. }
+        | Request::ChangePassword { .. } => {
+            let _ = responder
+                .send(&Reply::Error {
+                    message:
+                        "Authentication requests must use the application authentication boundary"
+                            .into(),
+                })
+                .await;
+        }
         Request::Ping => {
             let _ = responder.send(&Reply::Pong).await;
         }

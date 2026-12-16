@@ -8,7 +8,9 @@
 
 pub mod protocol;
 pub mod transport;
+pub use pbsgui_core::accounts;
 
+pub use pbsgui_core::accounts::{Role as UserRole, User as LocalUser};
 pub use protocol::{
     CertificatePreview, CheckStatus, DestCredentials, EmailSecurity, EmailSettings,
     EncryptionKeyInfo, FileInfo, Job, JobDestination, JobSource, MetricsMode, MetricsSettings,

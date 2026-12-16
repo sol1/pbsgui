@@ -34,6 +34,7 @@ sha2 = "0.10"
 subtle = "2"
 url = "2"
 rcgen = "0.13"
+rpassword = "7"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -7,6 +7,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct Client {
+    pub token: Option<String>,
     pub socket: String,
     pub json: bool,
     pub reveal: bool,
@@ -103,6 +104,20 @@ impl Client {
         let timeout =
             Duration::from_secs(self.timeout.unwrap_or(if streaming { 86400 } else { 30 }));
         let name = pbsgui_ipc::socket_name(&self.socket)?;
+        let request = match (&self.token, request) {
+            (
+                _,
+                request @ (Request::AuthStatus
+                | Request::AuthUnlock { .. }
+                | Request::AuthLogin { .. }
+                | Request::AuthBootstrap { .. }),
+            ) => request,
+            (Some(token), request) => Request::Authenticated {
+                token: token.clone(),
+                request: Box::new(request),
+            },
+            (None, request) => request,
+        };
         let mut terminal = None;
         let mut write_error = None;
         let operation = pbsgui_ipc::transport::send_request_async(name, &request, |reply| {

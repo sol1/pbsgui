@@ -588,6 +588,41 @@ impl std::fmt::Debug for DestCredentials {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
 pub enum Request {
+    AuthStatus,
+    AuthUnlock {
+        key: String,
+    },
+    AuthLogin {
+        username: String,
+        password: String,
+    },
+    AuthBootstrap {
+        key: String,
+        username: String,
+        password: String,
+    },
+    Authenticated {
+        token: String,
+        #[serde(rename = "operation")]
+        request: Box<Request>,
+    },
+    AuthWhoami,
+    AuthLogout,
+    ListUsers,
+    SaveUser {
+        username: String,
+        role: crate::UserRole,
+        enabled: bool,
+        #[serde(default)]
+        password: Option<String>,
+    },
+    DeleteUser {
+        username: String,
+    },
+    ChangePassword {
+        current: String,
+        password: String,
+    },
     /// Liveness check.
     Ping,
     /// List all saved jobs (without secrets).
@@ -840,6 +875,20 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
+    AuthStatus {
+        initialized: bool,
+    },
+    AuthSession {
+        token: String,
+        user: crate::LocalUser,
+        expires_unix: u64,
+    },
+    AuthUser {
+        user: crate::LocalUser,
+    },
+    Users {
+        users: Vec<crate::LocalUser>,
+    },
     /// Reply to [`Request::Ping`].
     Pong,
     /// Reply to [`Request::ListJobs`].
@@ -954,7 +1003,11 @@ impl Reply {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            Reply::Pong
+            Reply::AuthStatus { .. }
+                | Reply::AuthSession { .. }
+                | Reply::AuthUser { .. }
+                | Reply::Users { .. }
+                | Reply::Pong
                 | Reply::Jobs { .. }
                 | Reply::Saved { .. }
                 | Reply::Deleted

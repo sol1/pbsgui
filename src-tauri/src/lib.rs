@@ -14,6 +14,72 @@ use pbsgui_ipc::{
     DEFAULT_SOCKET,
 };
 use tauri::ipc::Channel;
+static APP_SESSION: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+fn authorize_request(request: Request) -> Result<Request, String> {
+    let token = APP_SESSION
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "Sign in with your application username and password".to_string())?;
+    Ok(Request::Authenticated {
+        token,
+        request: Box::new(request),
+    })
+}
+
+async fn request_raw(request: Request) -> Result<Vec<Reply>, String> {
+    ensure_engine().await?;
+    let name = pbsgui_ipc::socket_name(DEFAULT_SOCKET).map_err(|e| e.to_string())?;
+    let mut replies = Vec::new();
+    pbsgui_ipc::send_request(name, &request, |r| replies.push(r))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(e) = first_error(&replies) {
+        return Err(e);
+    }
+    Ok(replies)
+}
+#[tauri::command]
+async fn app_auth(request: Request) -> Result<serde_json::Value, String> {
+    let logout = matches!(&request, Request::AuthLogout);
+    let request = match request {
+        r @ (Request::AuthStatus
+        | Request::AuthUnlock { .. }
+        | Request::AuthLogin { .. }
+        | Request::AuthBootstrap { .. }) => r,
+        r @ (Request::AuthWhoami | Request::AuthLogout) => authorize_request(r)?,
+        _ => return Err("Unsupported authentication operation".into()),
+    };
+    let reply = request_raw(request)
+        .await?
+        .into_iter()
+        .last()
+        .ok_or("Engine returned no reply")?;
+    if logout {
+        *APP_SESSION.lock().unwrap() = None;
+    }
+    match reply {
+        Reply::AuthSession {
+            token,
+            user,
+            expires_unix,
+        } => {
+            *APP_SESSION.lock().unwrap() = Some(token);
+            Ok(serde_json::json!({"authenticated":true,"user":user,"expires_unix":expires_unix}))
+        }
+        Reply::AuthUser { user } => Ok(serde_json::json!({"authenticated":true,"user":user})),
+        Reply::AuthStatus { initialized } => {
+            Ok(serde_json::json!({"authenticated":false,"initialized":initialized}))
+        }
+        _ => Ok(serde_json::json!({"authenticated":false})),
+    }
+}
+#[tauri::command]
+async fn app_request(request: Request) -> Result<serde_json::Value, String> {
+    let replies = request_raw(authorize_request(request)?).await?;
+    serde_json::to_value(replies.last().ok_or("Engine returned no reply")?)
+        .map_err(|e| e.to_string())
+}
 
 /// Check the engine/service is reachable (used by the Test button).
 #[tauri::command]
@@ -74,9 +140,13 @@ async fn delete_job(id: String) -> Result<(), String> {
 async fn run_job(id: String, on_event: Channel<Reply>) -> Result<(), String> {
     ensure_engine().await?;
     let name = pbsgui_ipc::socket_name(DEFAULT_SOCKET).map_err(|e| e.to_string())?;
-    pbsgui_ipc::send_request(name, &Request::RunJob { id }, move |reply| {
-        let _ = on_event.send(reply);
-    })
+    pbsgui_ipc::send_request(
+        name,
+        &authorize_request(Request::RunJob { id })?,
+        move |reply| {
+            let _ = on_event.send(reply);
+        },
+    )
     .await
     .map_err(|e| e.to_string())
 }
@@ -164,7 +234,7 @@ async fn restore(
         destination,
         dest_credentials,
     };
-    pbsgui_ipc::send_request(name, &request, move |reply| {
+    pbsgui_ipc::send_request(name, &authorize_request(request)?, move |reply| {
         let _ = on_event.send(reply);
     })
     .await
@@ -581,7 +651,7 @@ async fn restore_sql(
         point,
         target_connection_id,
     };
-    pbsgui_ipc::send_request(name, &request, move |reply| {
+    pbsgui_ipc::send_request(name, &authorize_request(request)?, move |reply| {
         let _ = on_event.send(reply);
     })
     .await
@@ -609,7 +679,7 @@ async fn restore_sql_to_file(
         destination,
         dest_credentials,
     };
-    pbsgui_ipc::send_request(name, &request, move |reply| {
+    pbsgui_ipc::send_request(name, &authorize_request(request)?, move |reply| {
         let _ = on_event.send(reply);
     })
     .await
@@ -692,9 +762,11 @@ async fn request_all(request: Request) -> Result<Vec<Reply>, String> {
     ensure_engine().await?;
     let name = pbsgui_ipc::socket_name(DEFAULT_SOCKET).map_err(|e| e.to_string())?;
     let mut replies = Vec::new();
-    pbsgui_ipc::send_request(name, &request, |reply| replies.push(reply))
-        .await
-        .map_err(|e| e.to_string())?;
+    pbsgui_ipc::send_request(name, &authorize_request(request)?, |reply| {
+        replies.push(reply)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(replies)
 }
 
@@ -805,6 +877,8 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 pub fn run() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
+        app_auth,
+        app_request,
         engine_ping,
         engine_status,
         build_info,

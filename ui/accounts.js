@@ -1,0 +1,32 @@
+// Local account controls shared by the browser and desktop transports.
+(function(){
+ "use strict";
+ const el=id=>document.getElementById(id);
+ function permissions(){
+  const user=window.pbsgui.user;if(!user)return;
+  const admin=user.role==="admin",config=admin||user.role==="config";
+  el("app-user").textContent=`${user.username} (${user.role.replace("_"," ")})`;
+  el("app-users").classList.toggle("hidden",!admin);el("app-password").classList.remove("hidden");
+  for(const button of document.querySelectorAll("[data-job-run], #restore-all, #restore-selected"))button.disabled=!admin;
+  for(const button of document.querySelectorAll(".job-actions button"))button.disabled=button.dataset.jobRun?!admin:!config;
+  el("new-job").disabled=!config;
+  for(const selector of ["#pbs-form","#sql-form","#notify-form","#metrics-form","#settings-form","#settings-cert-form"]){
+   for(const control of document.querySelectorAll(`${selector} input, ${selector} select, ${selector} textarea, ${selector} button`))if(!config)control.disabled=true;
+  }
+  for(const id of ["settings-machine","settings-restart","settings-firewall-enable"])if(!config)el(id).disabled=true;
+ }
+ async function users(){
+  const rows=await window.pbsgui.invoke("list_users");el("app-users-list").replaceChildren();
+  for(const user of rows){const row=document.createElement("p");row.append(document.createTextNode(`${user.username} — ${user.role.replace("_"," ")}${user.master?" (master)":""}${user.enabled?"":" (disabled)"} `));const edit=document.createElement("button");edit.type="button";edit.textContent="Edit";edit.onclick=()=>{el("app-edit-user").value=user.username;el("app-edit-role").value=user.role;el("app-edit-enabled").checked=user.enabled;el("app-edit-password").value="";};row.append(edit);if(!user.master){const remove=document.createElement("button");remove.type="button";remove.textContent="Delete";remove.onclick=async()=>{if(!confirm(`Delete application user ${user.username}?`))return;try{await window.pbsgui.invoke("delete_user",{username:user.username});await users();}catch(error){el("app-users-status").textContent=String(error);}};row.append(remove);}el("app-users-list").append(row);}
+ }
+ window.addEventListener("DOMContentLoaded",()=>{
+  el("app-users").onclick=async()=>{el("app-users-modal").classList.remove("hidden");try{await users();}catch(error){el("app-users-status").textContent=String(error);}};
+  el("app-users-close").onclick=()=>el("app-users-modal").classList.add("hidden");
+  el("app-users-form").onsubmit=async event=>{event.preventDefault();try{await window.pbsgui.invoke("save_user",{username:el("app-edit-user").value,role:el("app-edit-role").value,enabled:el("app-edit-enabled").checked,password:el("app-edit-password").value||null});el("app-edit-password").value="";el("app-users-status").textContent="User saved. Existing sessions for this user have been revoked.";await users();}catch(error){el("app-edit-password").value="";el("app-users-status").textContent=String(error);}};
+  el("app-password").onclick=()=>{for(const id of ["app-current-password","app-new-password","app-new-password-confirm"])el(id).value="";el("app-password-modal").classList.remove("hidden");};
+  el("app-password-close").onclick=()=>el("app-password-modal").classList.add("hidden");
+  el("app-password-form").onsubmit=async event=>{event.preventDefault();try{if(el("app-new-password").value!==el("app-new-password-confirm").value)throw new Error("Passwords do not match.");await window.pbsgui.invoke("change_password",{current:el("app-current-password").value,password:el("app-new-password").value});await window.pbsgui.signOut();}catch(error){el("app-password-status").textContent=String(error);}};
+  window.pbsgui.ready.then(permissions);window.addEventListener("pbsgui-signed-in",permissions);
+  new MutationObserver(permissions).observe(document.querySelector("main"),{childList:true,subtree:true});
+ });
+})();

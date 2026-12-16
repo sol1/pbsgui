@@ -1270,3 +1270,5 @@ button.running {
 .pbs-setup-panel dd { overflow-wrap: anywhere; margin-bottom: 10px; }
 .pbs-setup-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 700px) { .pbs-setup-grid { grid-template-columns: 1fr; } }
+.app-locked > .topbar, .app-locked > .content { visibility: hidden; }
+#app-users-list { max-height: 260px; overflow-y: auto; }

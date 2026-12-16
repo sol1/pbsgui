@@ -9,6 +9,14 @@ use std::path::PathBuf;
     after_help = "Without a command, opens the interactive menu. Run elevated on Windows to reach the engine. Use --help on any subcommand for examples and options."
 )]
 pub struct Cli {
+    /// Local application account. Passwords are prompted, or read from a file.
+    #[arg(long, global = true)]
+    pub username: Option<String>,
+    #[arg(long, global = true)]
+    pub password_file: Option<PathBuf>,
+    /// Initial access key, used only for first master administrator creation.
+    #[arg(long, global = true)]
+    pub access_key_file: Option<PathBuf>,
     #[arg(long, global = true, default_value = pbsgui_ipc::DEFAULT_SOCKET)]
     pub socket: String,
     /// Emit newline-delimited JSON replies for scripts.
@@ -29,6 +37,12 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    Users {
+        #[command(subcommand)]
+        action: Users,
+    },
+    /// Change your password; revokes your current sessions.
+    Password,
     /// Open guided terminal menus for every backup operation.
     Interactive,
     /// Check the engine and show active jobs.
@@ -89,6 +103,25 @@ pub enum Command {
     Request {
         #[arg(long)]
         file: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Users {
+    List,
+    Save {
+        username: String,
+        #[arg(long,value_parser=["admin","config","read-only"])]
+        role: String,
+        #[arg(long,default_value_t=true,action=clap::ArgAction::Set)]
+        enabled: bool,
+        #[arg(long)]
+        new_password_file: Option<PathBuf>,
+        #[arg(long)]
+        prompt_password: bool,
+    },
+    Delete {
+        username: String,
     },
 }
 

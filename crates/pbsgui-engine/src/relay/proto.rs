@@ -20,7 +20,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Protocol revision, sent in `Register`; the proxy refuses agents that do not
 /// match. Bump on any incompatible frame or message change.
-pub const RELAY_PROTO_VERSION: u32 = 1;
+pub const RELAY_PROTO_VERSION: u32 = 2;
 
 /// The proxy's default relay listener port.
 pub const DEFAULT_RELAY_PORT: u16 = 8317;

@@ -11,6 +11,7 @@
 //!     scheduled backups run unattended whether or not the GUI is open.
 
 mod archive;
+mod auth;
 mod backup;
 mod changedet;
 mod connstore;
@@ -153,6 +154,7 @@ async fn main() -> anyhow::Result<()> {
 
 /// Run the scheduler and the IPC server until the process stops.
 pub(crate) async fn run_engine(store: Arc<JobStore>, socket: &str) -> anyhow::Result<()> {
+    let auth = auth::Auth::machine()?;
     let scheduler_store = store.clone();
     tokio::spawn(async move { scheduler::run(scheduler_store).await });
 
@@ -172,7 +174,8 @@ pub(crate) async fn run_engine(store: Arc<JobStore>, socket: &str) -> anyhow::Re
     let name = pbsgui_ipc::socket_name(socket)?;
     pbsgui_ipc::serve(name, move |request, responder| {
         let store = store.clone();
-        async move { handler::handle(store, request, responder).await }
+        let auth = auth.clone();
+        async move { auth.handle(store, request, responder).await }
     })
     .await?;
     Ok(())

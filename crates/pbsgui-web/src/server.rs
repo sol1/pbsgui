@@ -17,16 +17,19 @@ use axum::{
 use pbsgui_ipc::{Reply, Request as EngineRequest};
 use serde::Deserialize;
 use serde_json::json;
-use subtle::ConstantTimeEq;
 use tokio::sync::{mpsc, Semaphore};
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::config::{hash, random_key, Config};
 
 struct Auth {
-    sessions: HashMap<String, Instant>,
+    sessions: HashMap<String, WebSession>,
     attempts: u32,
     window: Instant,
+}
+struct WebSession {
+    expires: Instant,
+    engine_token: String,
 }
 
 #[derive(Clone)]
@@ -96,6 +99,15 @@ fn configured_router(config: Config, settings: Option<crate::settings::Context>)
                 )
             }),
         )
+        .route(
+            "/accounts.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../../ui/accounts.js"),
+                )
+            }),
+        )
         .route("/api/session", post(login).delete(logout).get(session))
         .route("/api/info", get(info))
         .route(
@@ -142,13 +154,50 @@ fn session_key(headers: &HeaderMap) -> Option<String> {
         .find_map(|item| item.trim().strip_prefix("pbsgui_session=").map(hash))
 }
 
-fn authenticated(app: &App, headers: &HeaderMap) -> bool {
-    let Some(key) = session_key(headers) else {
-        return false;
-    };
+fn engine_token(app: &App, headers: &HeaderMap) -> Option<String> {
+    let key = session_key(headers)?;
     let mut auth = app.auth.lock().unwrap();
-    auth.sessions.retain(|_, expires| *expires > Instant::now());
-    auth.sessions.contains_key(&key)
+    auth.sessions
+        .retain(|_, session| session.expires > Instant::now());
+    auth.sessions.get(&key).map(|s| s.engine_token.clone())
+}
+
+pub(crate) async fn engine_query(app: &App, request: EngineRequest) -> Result<Reply, String> {
+    let name = pbsgui_ipc::socket_name(&app.config.engine_socket).map_err(|e| e.to_string())?;
+    let mut terminal = None;
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        pbsgui_ipc::send_request(name, &request, |reply| {
+            if reply.is_terminal() {
+                terminal = Some(reply)
+            }
+        }),
+    )
+    .await
+    .map_err(|_| "Engine request timed out".to_string())?
+    .map_err(|_| {
+        "Backup engine is unavailable; install/start matching engine components".to_string()
+    })?;
+    match terminal {
+        Some(Reply::Error { message }) => Err(message),
+        Some(reply) => Ok(reply),
+        None => Err("Engine returned no completion".into()),
+    }
+}
+async fn current_user(app: &App, headers: &HeaderMap) -> Result<pbsgui_ipc::LocalUser, String> {
+    let token = engine_token(app, headers).ok_or("Sign in")?;
+    match engine_query(
+        app,
+        EngineRequest::Authenticated {
+            token,
+            request: Box::new(EngineRequest::AuthWhoami),
+        },
+    )
+    .await?
+    {
+        Reply::AuthUser { user } => Ok(user),
+        _ => Err("Sign in".into()),
+    }
 }
 
 async fn protect(State(app): State<App>, request: Request, next: Next) -> Response {
@@ -172,6 +221,11 @@ async fn protect(State(app): State<App>, request: Request, next: Next) -> Respon
     let origin = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok());
     let safe =
         request.method() == axum::http::Method::GET || request.method() == axum::http::Method::HEAD;
+    let caller = if path.starts_with("/api/") && path != "/api/session" {
+        current_user(&app, headers).await.ok()
+    } else {
+        None
+    };
     let mut response = if app.config.restrict_public_url
         && (host != expected_host || host_header.is_some_and(|h| Some(h) != expected_host))
     {
@@ -182,10 +236,18 @@ async fn protect(State(app): State<App>, request: Request, next: Next) -> Respon
         || (!safe && headers.get("x-pbsgui-client").and_then(|v| v.to_str().ok()) != Some("web"))
     {
         error(StatusCode::FORBIDDEN, "same-origin requests required")
-    } else if path.starts_with("/api/") && path != "/api/session" && !authenticated(&app, headers) {
+    } else if path.starts_with("/api/") && path != "/api/session" && caller.is_none() {
         error(
             StatusCode::UNAUTHORIZED,
             "sign in to manage this backup server",
+        )
+    } else if path.starts_with("/api/settings")
+        && !safe
+        && !caller.as_ref().is_some_and(|u| u.role.can_configure())
+    {
+        error(
+            StatusCode::FORBIDDEN,
+            "Config or Admin role required to change settings",
         )
     } else if path == "/api/settings/certificate" && !safe && !app.config.enforce_tls {
         error(StatusCode::FORBIDDEN, "Certificate uploads require HTTPS. Enable TLS with the automatic machine certificate and restart first, or install the pair locally using pbsgui-config.")
@@ -202,31 +264,66 @@ async fn protect(State(app): State<App>, request: Request, next: Next) -> Respon
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Login {
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
     key: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    password: String,
 }
 
 async fn login(State(app): State<App>, Json(login): Json<Login>) -> Response {
+    {
+        let mut auth = app.auth.lock().unwrap();
+        if auth.window.elapsed() >= Duration::from_secs(60) {
+            auth.window = Instant::now();
+            auth.attempts = 0;
+        }
+        if auth.attempts >= 10 {
+            return error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many sign-in attempts; wait one minute",
+            );
+        }
+        auth.attempts += 1;
+    }
+    let request = match login.action.as_str() {
+        "unlock" => EngineRequest::AuthUnlock { key: login.key },
+        "bootstrap" => EngineRequest::AuthBootstrap {
+            key: login.key,
+            username: login.username,
+            password: login.password,
+        },
+        "" | "login" => EngineRequest::AuthLogin {
+            username: login.username,
+            password: login.password,
+        },
+        _ => return error(StatusCode::BAD_REQUEST, "Unknown authentication action"),
+    };
+    let reply = match engine_query(&app, request).await {
+        Ok(reply) => reply,
+        Err(message) => return error(StatusCode::UNAUTHORIZED, &message),
+    };
+    let (engine_token, user) = match reply {
+        Reply::AuthStatus { initialized: false } => {
+            return Json(json!({"authenticated":false,"initialized":false,"setup":true}))
+                .into_response()
+        }
+        Reply::AuthSession { token, user, .. } => (token, user),
+        _ => {
+            return error(
+                StatusCode::UNAUTHORIZED,
+                "Matching account-aware engine required",
+            )
+        }
+    };
     let mut auth = app.auth.lock().unwrap();
-    if auth.window.elapsed() >= Duration::from_secs(60) {
-        auth.window = Instant::now();
-        auth.attempts = 0;
-    }
-    if auth.attempts >= 10 {
-        return error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many sign-in attempts; wait one minute",
-        );
-    }
-    auth.attempts += 1;
-    if !bool::from(
-        hash(&login.key)
-            .as_bytes()
-            .ct_eq(app.config.access_key_hash.as_bytes()),
-    ) {
-        return error(StatusCode::UNAUTHORIZED, "invalid access key");
-    }
-    auth.sessions.retain(|_, expires| *expires > Instant::now());
+    auth.sessions
+        .retain(|_, session| session.expires > Instant::now());
     if auth.sessions.len() >= 32 {
         return error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -235,8 +332,13 @@ async fn login(State(app): State<App>, Json(login): Json<Login>) -> Response {
     }
     let key = random_key();
     let seconds = app.config.session_minutes * 60;
-    auth.sessions
-        .insert(hash(&key), Instant::now() + Duration::from_secs(seconds));
+    auth.sessions.insert(
+        hash(&key),
+        WebSession {
+            expires: Instant::now() + Duration::from_secs(seconds),
+            engine_token,
+        },
+    );
     let secure = if app.config.enforce_tls {
         "; Secure"
     } else {
@@ -247,14 +349,23 @@ async fn login(State(app): State<App>, Json(login): Json<Login>) -> Response {
     );
     (
         [(header::SET_COOKIE, cookie)],
-        Json(json!({"authenticated":true})),
+        Json(json!({"authenticated":true,"user":user})),
     )
         .into_response()
 }
 
 async fn logout(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
-    if let Some(key) = session_key(&headers) {
-        app.auth.lock().unwrap().sessions.remove(&key);
+    let session =
+        session_key(&headers).and_then(|key| app.auth.lock().unwrap().sessions.remove(&key));
+    if let Some(session) = session {
+        let _ = engine_query(
+            &app,
+            EngineRequest::Authenticated {
+                token: session.engine_token,
+                request: Box::new(EngineRequest::AuthLogout),
+            },
+        )
+        .await;
     }
     (
         [(
@@ -266,10 +377,18 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse
 }
 
 async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
-    if authenticated(&app, &headers) {
-        Json(json!({"authenticated":true})).into_response()
-    } else {
-        error(StatusCode::UNAUTHORIZED, "sign in")
+    if let Ok(user) = current_user(&app, &headers).await {
+        return Json(json!({"authenticated":true,"user":user})).into_response();
+    }
+    match engine_query(&app, EngineRequest::AuthStatus).await {
+        Ok(Reply::AuthStatus { initialized }) => {
+            Json(json!({"authenticated":false,"initialized":initialized})).into_response()
+        }
+        Ok(_) => error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Upgrade all components to the same account-aware version",
+        ),
+        Err(message) => error(StatusCode::SERVICE_UNAVAILABLE, &message),
     }
 }
 
@@ -305,7 +424,18 @@ async fn ready(State(app): State<App>) -> Response {
     }
 }
 
-async fn engine_request(State(app): State<App>, Json(request): Json<EngineRequest>) -> Response {
+async fn engine_request(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(request): Json<EngineRequest>,
+) -> Response {
+    let Some(token) = engine_token(&app, &headers) else {
+        return error(StatusCode::UNAUTHORIZED, "Sign in");
+    };
+    let request = EngineRequest::Authenticated {
+        token,
+        request: Box::new(request),
+    };
     let Ok(permit) = app.calls.clone().try_acquire_owned() else {
         return error(
             StatusCode::TOO_MANY_REQUESTS,

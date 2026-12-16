@@ -25,6 +25,10 @@ use std::{
     about = "PBSGui headless web interface and console configuration"
 )]
 struct Cli {
+    #[arg(long, global = true)]
+    username: Option<String>,
+    #[arg(long, global = true)]
+    password_file: Option<PathBuf>,
     /// Configuration file. Windows services always use the machine default.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
@@ -34,6 +38,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print the initial master-setup key locally; unavailable after claiming.
+    BootstrapKey,
     /// Show the configured port's PowerShell rule, or explicitly try enabling it.
     Firewall {
         #[arg(long, conflicts_with = "show_command")]
@@ -141,7 +147,51 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
     } else {
         Command::Serve
     });
+    let accounts = pbsgui_core::accounts::Store::at(path.with_file_name("users.json"));
+    let machine_action = matches!(
+        &command,
+        Command::Serve
+            | Command::Service {
+                action: ServiceAction::Run
+            }
+    );
+    let bootstrap_action = matches!(&command, Command::BootstrapKey)
+        || (!accounts.initialized()?
+            && matches!(&command, Command::ResetKey | Command::Service { .. }));
+    if !machine_action && !bootstrap_action {
+        let user = config_sign_in(&accounts, args.username, args.password_file)?;
+        let admin_action = matches!(&command, Command::ResetKey | Command::Service { .. });
+        let view_action = matches!(
+            &command,
+            Command::Show
+                | Command::Certificate {
+                    action: CertificateAction::Show
+                }
+                | Command::Firewall {
+                    try_enable: false,
+                    ..
+                }
+                | Command::Service {
+                    action: ServiceAction::Status
+                }
+        );
+        anyhow::ensure!(
+            view_action
+                || if admin_action {
+                    user.role == pbsgui_core::accounts::Role::Admin
+                } else {
+                    user.role.can_configure()
+                },
+            "Config or Admin role required; service and access-key changes require Admin"
+        );
+        println!("Signed in: {} ({:?})", user.username, user.role);
+    }
     match command {
+        Command::BootstrapKey => {
+            println!("Initial access key: {}", accounts.setup_key()?);
+            println!("Enter this key to create the master administrator. It does not grant application access by itself.");
+            Ok(())
+        }
         Command::Firewall { try_enable, .. } => {
             let port = Config::load(&path)?.listen.port();
             println!(
@@ -276,6 +326,52 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
             manage_service(action)
         }
     }
+}
+
+fn config_sign_in(
+    accounts: &pbsgui_core::accounts::Store,
+    name: Option<String>,
+    password_file: Option<PathBuf>,
+) -> anyhow::Result<pbsgui_core::accounts::User> {
+    use std::io::IsTerminal;
+    if !accounts.initialized()? {
+        anyhow::ensure!(io::stdin().is_terminal(),"Create the master administrator interactively using pbsgui-config, or use pbsgui-cli with initial access-key/password files");
+        println!("Initial access key: {}", accounts.setup_key()?);
+        let key = rpassword::prompt_password("Enter initial access key: ")?;
+        anyhow::ensure!(
+            accounts.check_setup_key(&key)?,
+            "Invalid initial access key"
+        );
+        let name = prompt("Master administrator username", "admin")?;
+        let password = rpassword::prompt_password("Master password (12+ bytes): ")?;
+        let confirm = rpassword::prompt_password("Confirm master password: ")?;
+        anyhow::ensure!(password == confirm, "Passwords do not match");
+        return accounts.bootstrap(&key, &name, &password);
+    }
+    let name = match name {
+        Some(name) => name,
+        None => {
+            anyhow::ensure!(
+                io::stdin().is_terminal(),
+                "Supply --username and --password-file"
+            );
+            prompt("Application username", "")?
+        }
+    };
+    let password = match password_file {
+        Some(path) => {
+            let bytes = std::fs::read(path)?;
+            anyhow::ensure!(bytes.len() <= 1024, "Password file too large");
+            String::from_utf8(bytes)?
+                .trim_end_matches(['\r', '\n'])
+                .to_string()
+        }
+        None => {
+            anyhow::ensure!(io::stdin().is_terminal(), "Supply --password-file");
+            rpassword::prompt_password("Application password: ")?
+        }
+    };
+    accounts.verify(&name, &password)
 }
 
 fn load_or_new(path: &std::path::Path) -> anyhow::Result<Config> {

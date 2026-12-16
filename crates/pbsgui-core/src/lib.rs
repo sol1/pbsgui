@@ -12,6 +12,7 @@
 
 use std::sync::OnceLock;
 
+pub mod accounts;
 pub mod config;
 pub mod secrets;
 pub mod signed;
