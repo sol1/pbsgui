@@ -15,6 +15,8 @@ single-connection agent-free Always On.
   before starting a point-in-time restore.
 - Test packaged username/password setup against an isolated real engine, including
   HTTP/HTTPS, negotiated HTTP/2, port diagnostics, session logout and host restart.
+- Permit reviewed SQL certificate/password recovery updates while pending, keeping
+  connection identity and staging fixed. Check relay-to-SQL host mapping before backup.
 - Include offline SQL script-generation checks and preserve unique full-version
   installer names for both offline and online variants.
 

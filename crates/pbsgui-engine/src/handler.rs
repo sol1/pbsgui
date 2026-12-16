@@ -580,9 +580,15 @@ fn protect_pending(store: &JobStore, request: &Request) -> anyhow::Result<()> {
         Request::DeleteSqlConnection { id } => native::pending()?
             .iter()
             .any(|p| p["connection_id"].as_str() == Some(id)),
-        Request::SaveSqlConnection { connection, .. } => native::pending()?
-            .iter()
-            .any(|p| p["connection_id"].as_str() == Some(&connection.id)),
+        Request::SaveSqlConnection { connection, .. } => {
+            let pending = native::pending()?
+                .iter()
+                .any(|p| p["connection_id"].as_str() == Some(&connection.id));
+            pending
+                && connstore::sql_connections()
+                    .get(&connection.id)
+                    .is_none_or(|old| !native::recovery_compatible(&old, connection))
+        }
         Request::SqlProvisionApply { plan, .. } => native::pending()?
             .iter()
             .any(|p| p["connection_id"].as_str() == Some(&plan.connection.id)),

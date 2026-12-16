@@ -149,6 +149,34 @@ pub fn has_pending_pbs(server: &str) -> anyhow::Result<bool> {
         .any(|p| p["pbs_server"].as_str() == Some(server)))
 }
 
+/// Recover access without retargeting a backup. Passwords live outside the
+/// profile; certificate pins may be explicitly reviewed and rotated in place.
+pub(crate) fn recovery_compatible(old: &SqlConnection, new: &SqlConnection) -> bool {
+    fn stable(connection: &SqlConnection) -> Value {
+        let mut value = serde_json::to_value(connection).expect("SQL profile serialization");
+        value.as_object_mut().unwrap().remove("name");
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("trust_server_certificate");
+        for replica in value["replicas"].as_array_mut().unwrap() {
+            replica
+                .as_object_mut()
+                .unwrap()
+                .remove("trust_server_certificate");
+        }
+        value
+    }
+    stable(old) == stable(new)
+}
+
+fn recovery_target(connection: &SqlConnection, source: &SqlReplica) -> SqlReplica {
+    all_targets(connection)
+        .into_iter()
+        .find(|t| provision::same_server(&t.server, &source.server) && t.port == source.port)
+        .unwrap_or_else(|| source.clone())
+}
+
 pub async fn module(
     client: &mut SqlClient,
     name: &str,
@@ -591,10 +619,7 @@ async fn complete_metadata(
     password: Option<&str>,
     j: &mut Journal,
 ) -> anyhow::Result<()> {
-    let target = all_targets(connection)
-        .into_iter()
-        .find(|t| provision::same_server(&t.server, &j.source.server))
-        .unwrap_or_else(|| j.source.clone());
+    let target = recovery_target(connection, &j.source);
     let mut client = connect_target(connection, password, &target).await?;
     let (meta, active) = read_meta(&mut client, j).await?;
     if let Some(meta) = meta {
@@ -653,6 +678,10 @@ fn staged_file(j: &Journal) -> anyhow::Result<PathBuf> {
 fn relay() -> anyhow::Result<&'static crate::relay::server::RelayServer> {
     crate::relay::server::global()
         .context("Native staging needs the configured relay proxy running")
+}
+fn validate_relay_host(sql_host: &str, agent_host: &str) -> anyhow::Result<()> {
+    ensure!(!sql_host.is_empty() && !agent_host.is_empty() && provision::same_server(sql_host,agent_host),"Relay staging is on {agent_host}, but the connected SQL instance runs on {sql_host}. Select the relay on the SQL host or use UNC staging. No native backup was started.");
+    Ok(())
 }
 fn operation_file(j: &Journal) -> String {
     format!(
@@ -909,7 +938,8 @@ async fn one(
         ensure!(journal.version==1&&journal.job_id==job,"An unresolved backup for this database belongs to another job; retry that job before creating more backups");
         let mut failed_without_completion = false;
         if journal.meta.is_none() && journal.known_failed {
-            let mut client = connect_target(connection, password, &journal.source).await?;
+            let target = recovery_target(connection, &journal.source);
+            let mut client = connect_target(connection, password, &target).await?;
             let (meta, active) = read_meta(&mut client, &journal).await?;
             ensure!(!active, "The previous SQL operation is still active");
             if let Some(meta) = meta {
@@ -1044,23 +1074,23 @@ async fn create_and_upload(
         "bak"
     };
     let filename = format!("{operation}.{extension}");
+    let machine=client.simple_query("SELECT CAST(ISNULL(SERVERPROPERTY('ComputerNamePhysicalNetBIOS'),SERVERPROPERTY('MachineName')) AS nvarchar(128)) AS machine_name").await?.into_row().await?.context("Cannot determine physical SQL host")?;
+    let sql_machine = text(&machine, "machine_name");
     let preflight = if let Some(agent) = &relay_agent {
+        let host = relay()?
+            .agents()
+            .into_iter()
+            .find(|a| a.name == *agent)
+            .context("Configured relay is not connected")?
+            .host;
+        validate_relay_host(&sql_machine, &host)?;
         relay()?
             .stage(agent, crate::relay::proto::StageAction::Prepare, &filename)
             .await?
             .0
     } else {
         // A local drive on DB02 is not the local drive on the DB01 engine.
-        let machine = client
-            .simple_query(
-                "SELECT CAST(SERVERPROPERTY('MachineName') AS nvarchar(128)) AS machine_name",
-            )
-            .await?
-            .into_row()
-            .await?
-            .context("Cannot determine SQL host")?;
         let local = std::env::var("COMPUTERNAME").unwrap_or_default();
-        let sql_machine = text(&machine, "machine_name");
         ensure!(provision::same_server(&sql_machine,&local)||stage.sql_path.starts_with("\\\\")||stage.sql_path.starts_with("//"),"Remote SQL needs a UNC SQL-visible path on the staging host; a local drive path would write on the remote SQL machine. Configure a relay or a protected UNC share.");
         staging_preflight(stage).await?
     };

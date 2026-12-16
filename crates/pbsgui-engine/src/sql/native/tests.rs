@@ -1,4 +1,40 @@
 use super::*;
+#[test]
+fn relay_mapping_must_match_the_physical_sql_host_before_backups_start() {
+    assert!(validate_relay_host("DB02", "db02.example.test").is_ok());
+    assert!(validate_relay_host("DB02", "DB01").is_err());
+    assert!(validate_relay_host("DB02", "").is_err());
+}
+#[test]
+fn pending_recovery_allows_reviewed_certificate_updates_but_never_retargets_backups() {
+    let old:SqlConnection=serde_json::from_value(json!({"id":"fixture","name":"SQL","server":"DB01","port":1433,"auth":{"kind":"sql_login","username":"pbsBackupUser"},"failover_cluster":false,"relay_agent":null,"trust_server_certificate":{"sha256":"a".repeat(64)},"replicas":[{"server":"DB02","port":1433,"trust_server_certificate":{"sha256":"a".repeat(64)}}]})).unwrap();
+    let source = old.replicas[0].clone();
+    let mut new = old.clone();
+    new.name = "Renamed profile".into();
+    new.trust_server_certificate = Some(pbsgui_ipc::SqlCertificateTrust {
+        sha256: "b".repeat(64),
+    });
+    new.replicas[0].trust_server_certificate = new.trust_server_certificate.clone();
+    assert!(recovery_compatible(&old, &new));
+    assert_eq!(
+        recovery_target(&new, &source).trust_server_certificate,
+        new.trust_server_certificate
+    );
+    let mut changed = new.clone();
+    changed.server = "other-server".into();
+    assert!(!recovery_compatible(&old, &changed));
+    let mut changed = new.clone();
+    changed.port = Some(1434);
+    assert!(!recovery_compatible(&old, &changed));
+    let mut changed = new.clone();
+    changed.auth = pbsgui_ipc::SqlAuth::SqlLogin {
+        username: "different-login".into(),
+    };
+    assert!(!recovery_compatible(&old, &changed));
+    let mut changed = new;
+    changed.replicas[0].relay_agent = Some("different-agent".into());
+    assert!(!recovery_compatible(&old, &changed));
+}
 fn checked(bytes: &[u8], size: u64, hash: &str) -> VerifiedReader<std::io::Cursor<Vec<u8>>> {
     VerifiedReader {
         inner: std::io::Cursor::new(bytes.to_vec()),
