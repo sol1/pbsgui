@@ -25,7 +25,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $repoDir "target/release/$binary") -Destination $packageDir -Force
     }
     if ($IncludeDesktop) { Copy-Item -LiteralPath (Join-Path $repoDir 'target/release/pbsgui.exe') -Destination $packageDir -Force }
-    foreach ($name in @('Install-PBSGui.ps1','PBSGui.Installer.psm1')) {
+    foreach ($name in @('Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $packageDir -Force
     }
     Copy-Item -LiteralPath (Join-Path $repoDir 'LICENSE') -Destination $packageDir -Force

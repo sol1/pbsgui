@@ -116,6 +116,14 @@ for the exact source revision and its informational observations.
 
 ## Reproduction and boundaries
 
+Maintenance adds opt-in Windows remoting setup using Windows defaults. It never
+modifies TrustedHosts, enables Basic/unencrypted authentication or bypasses TLS.
+Full wipe rejects broad/reparse paths, removes PBSGui credential targets under
+the invoking user and SYSTEM, and reports other-user vault limitations. The
+SYSTEM helper uses a protected directory and bounded scheduled task. Destructive
+tests use mocks; elevated Windows CI tests the SYSTEM task transport with a
+numeric fixture, without accessing credential vaults.
+
 From a checkout, with the pinned scanner versions installed:
 
 ```powershell

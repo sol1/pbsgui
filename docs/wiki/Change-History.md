@@ -3,6 +3,12 @@
 These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
 This page describes implementation and test evidence, not a production deployment.
 
+The installer maintenance update adds local inventory, uninstall/full wipe and
+optional WinRM setup/checks. Uninstall removes application firewall exposure,
+including documented manual rules. Full wipe handles app state and SYSTEM/current
+account credentials, with explicit other-account limitations. See
+[installation and maintenance]({{wiki}}/Installation-Choices#local-maintenance-and-full-wipe).
+
 The development installer now offers Original Desktop, Web, CLI or All three,
 with the shared engine included in each choice. The graphical and console
 installers share component and upgrade logic. See

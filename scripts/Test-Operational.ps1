@@ -66,6 +66,7 @@ switch ($Profile) {
         }
         Invoke-OperationalCheck 'OFF-10' 'Installer component selection and upgrade preflight' {
             Invoke-OperationalTool ([Environment]::ProcessPath) @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-Installer.ps1')) | Out-Null
+            Invoke-OperationalTool ([Environment]::ProcessPath) @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-Maintenance.ps1')) | Out-Null
         }
         if ($IsWindows -and $canTestPipes) {
             Invoke-OperationalCheck 'OFF-11' 'Configuration ownership, ACLs and reparse rejection' {

@@ -7,6 +7,10 @@ param(
     [switch]$NonInteractive,
     [switch]$AddToPath,
     [switch]$OpenFirewall,
+    [switch]$EnableWinRM,
+    [switch]$Uninstall,
+    [switch]$Wipe,
+    [switch]$Inventory,
     [string]$FirewallRemoteAddress='LocalSubnet'
 )
 & "$PSScriptRoot/Install-PBSGui.ps1" @PSBoundParameters
