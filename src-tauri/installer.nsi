@@ -187,7 +187,7 @@ Function ChooseOptions
   ${If} $EnableWinRM == 1
     ${NSD_Check} $WinRMCheckbox
   ${EndIf}
-  ${NSD_CreateLabel} 0 126u 100% 26u "WinRM is optional. Client authentication must be verified separately; local setup and removal work without it."
+  ${NSD_CreateLabel} 0 126u 100% 26u "Optional WinRM uses a removable PBSGui TCP 5985 rule (Domain/Private, local subnet). Verify client authentication separately."
   Pop $0
   nsDialogs::Show
 FunctionEnd

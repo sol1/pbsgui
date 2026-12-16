@@ -116,7 +116,9 @@ for the exact source revision and its informational observations.
 
 ## Reproduction and boundaries
 
-Maintenance adds opt-in Windows remoting setup using Windows defaults. It never
+Maintenance adds opt-in Windows remoting setup using Windows authentication
+defaults and an app-owned removable firewall rule. Built-in WinRM firewall
+enablement is restored to its previous state after Windows setup. It never
 modifies TrustedHosts, enables Basic/unencrypted authentication or bypasses TLS.
 Full wipe rejects broad/reparse paths, removes PBSGui credential targets under
 the invoking user and SYSTEM, and reports other-user vault limitations. The

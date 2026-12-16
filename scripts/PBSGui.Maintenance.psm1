@@ -38,6 +38,7 @@ function Get-PBSGuiRegistrations {
 function Get-PBSGuiOwnedFirewallRules {
     @(Get-NetFirewallRule -ErrorAction Stop | Where-Object {
         $_.Name -eq 'PBSGui-Web' -or
+        ($_.Name -eq 'PBSGui-WinRM' -and $_.Group -eq 'PBSGui Remote Management') -or
         ($_.Name -like 'PBSGui-Web-Port-*' -and $_.Group -eq 'PBSGui Engine Port Access') -or
         $_.DisplayName -match '^PBSGui web(?: administration| management| [0-9]{1,5})?$'
     })
@@ -89,14 +90,31 @@ function Test-PBSGuiWinRM {
     }
 }
 function Enable-PBSGuiWinRM {
+    param([string[]]$RemoteAddress=@('LocalSubnet'))
     Assert-PBSGuiLocalAdministrator
-    # Opt-in only. Keep Windows authentication/encryption defaults. Never add
-    # TrustedHosts, enable Basic, AllowUnencrypted or weaken HTTPS verification.
-    Enable-PSRemoting -Force -ErrorAction Stop
+    $owned=Get-NetFirewallRule -Name 'PBSGui-WinRM' -ErrorAction SilentlyContinue
+    if ($owned -and $owned.Group -ne 'PBSGui Remote Management') { throw 'PBSGui-WinRM is owned by another configuration. No WinRM setup attempted.' }
+    $before=@{}
+    foreach ($rule in @(Get-NetFirewallRule -Name 'WINRM-*' -ErrorAction SilentlyContinue)) { $before[$rule.Name]=$rule.Enabled }
+    # Keep Windows authentication defaults. Restore built-in firewall enablement
+    # after Windows setup and grant access through an app-owned removable rule.
+    try { Enable-PSRemoting -Force -ErrorAction Stop }
+    finally {
+        foreach ($rule in @(Get-NetFirewallRule -Name 'WINRM-*' -ErrorAction SilentlyContinue)) {
+            $enabled=if ($before.ContainsKey($rule.Name)) { $before[$rule.Name] } else { 'False' }
+            Set-NetFirewallRule -Name $rule.Name -Enabled $enabled -ErrorAction Stop | Out-Null
+        }
+    }
+    if ($owned) {
+        Set-NetFirewallRule -Name 'PBSGui-WinRM' -Enabled True -Direction Inbound -Action Allow -Protocol TCP -LocalPort 5985 -Service WinRM -Profile Domain,Private -RemoteAddress $RemoteAddress -ErrorAction Stop | Out-Null
+    } else {
+        New-NetFirewallRule -Name 'PBSGui-WinRM' -DisplayName 'PBSGui Windows remote management' -Group 'PBSGui Remote Management' -Enabled True -Direction Inbound -Action Allow -Protocol TCP -LocalPort 5985 -Service WinRM -Profile Domain,Private -RemoteAddress $RemoteAddress -ErrorAction Stop | Out-Null
+    }
     $result=Test-PBSGuiWinRM
     $result
     if (-not $result.Success) { throw 'WinRM setup ran but its authenticated local check failed. See the diagnostic above; PBSGui install has not started.' }
-    Write-Host 'Windows PowerShell remoting enabled with Windows firewall/authentication defaults. WinRM belongs to Windows and is shared with other software; PBSGui uninstall leaves it enabled.'
+    Write-Host "WinRM enabled with a PBSGui-owned TCP 5985 rule (Domain/Private; $($RemoteAddress -join ',')). Uninstall removes this rule. Existing built-in firewall enablement is preserved."
+    Write-Host 'The shared Windows WinRM service/listeners remain configured on uninstall; no PBSGui-owned firewall access remains.'
     Write-Host 'From the administrator workstation, validate: Test-WSMan SERVER -Authentication Negotiate -Credential (Get-Credential)'
 }
 function Assert-PBSGuiSafeTree {

@@ -119,7 +119,7 @@ Inventory finds standard directories, registered custom directories and service
 executable directories, including the original engine sidecar. Removal stops
 web before engine, removes application files, registrations, shortcuts and exact
 machine/current-user PATH entries. It removes `PBSGui-Web`, helper-owned
-`PBSGui-Web-Port-*`, and manually named `PBSGui web PORT`, `PBSGui web management`
+`PBSGui-Web-Port-*`, the owned `PBSGui-WinRM` rule, and manually named `PBSGui web PORT`, `PBSGui web management`
 or `PBSGui web administration` firewall rules, even without older installer
 ownership records. Custom rule names outside these conventions need separate
 review. Unrelated rules and unrelated files in custom directories stay. Broad
@@ -145,7 +145,10 @@ all-account wipe requires completing these account-specific steps.
 Both installers offer **Enable Windows PowerShell remoting (WinRM)**, off by
 default. Console unattended setup uses `-EnableWinRM`; graphical setup uses
 `/ENABLEWINRM`. This runs Windows `Enable-PSRemoting -Force` and an authenticated
-local check using Windows firewall/authentication defaults. It does not change
+local check using Windows authentication defaults. It restores built-in WinRM
+firewall enablement to its previous state and creates `PBSGui-WinRM`: inbound TCP
+5985, WinRM service only, Domain/Private, LocalSubnet. Uninstall removes that rule;
+the shared Windows service/listeners remain configured. It does not change
 TrustedHosts, enable Basic/unencrypted authentication or bypass certificates.
 Windows remoting is shared with other software and is retained on uninstall.
 
@@ -153,6 +156,8 @@ Windows remoting is shared with other software and is retained on uninstall.
 .\Install-PBSGui.ps1 -Components Web -NonInteractive -EnableWinRM
 .\Manage-PBSGui.ps1 -Operation CheckWinRM
 .\Manage-PBSGui.ps1 -Operation EnableWinRM
+# Allow a specific VPN administrator instead of the local subnet:
+.\Manage-PBSGui.ps1 -Operation EnableWinRM -WinRMRemoteAddress 10.10.200.105
 # From the workstation; password is prompted, never stored by PBSGui:
 .\Manage-PBSGui.ps1 -Operation CheckWinRM -ComputerName ausdbprod01 -Credential (Get-Credential)
 # Append -UseSSL for a separately configured, trusted HTTPS WinRM listener.

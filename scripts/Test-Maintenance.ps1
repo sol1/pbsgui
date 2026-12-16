@@ -20,10 +20,52 @@ $module=New-TestModule
 & $module {
     $script:calls=0
     function script:Assert-PBSGuiLocalAdministrator { }
+    function script:Get-NetFirewallRule {
+        param($Name,$ErrorAction)
+        if ($Name -eq 'WINRM-*') { [pscustomobject]@{Name='WINRM-HTTP-In-TCP';Enabled='False'} }
+    }
+    function script:Set-NetFirewallRule { param($Name,$Enabled,$ErrorAction); if ($Name -ne 'WINRM-HTTP-In-TCP' -or $Enabled -ne 'False') { throw 'Existing Windows firewall state changed' } }
+    function script:New-NetFirewallRule {
+        param($Name,$DisplayName,$Group,$Enabled,$Direction,$Action,$Protocol,$LocalPort,$Service,$Profile,$RemoteAddress,$ErrorAction)
+        if ($Name -ne 'PBSGui-WinRM' -or $Group -ne 'PBSGui Remote Management' -or $LocalPort -ne 5985 -or $Service -ne 'WinRM' -or ($Profile -join ',') -ne 'Domain,Private' -or ($RemoteAddress -join ',') -ne 'LocalSubnet') { throw 'WinRM firewall ownership/scope failed' }
+    }
     function script:Enable-PSRemoting { param([switch]$Force,$ErrorAction); if (-not $Force) { throw 'Missing explicit setup mode' }; $script:calls++ }
     function script:Test-WSMan { param($ComputerName,$Authentication,$Credential,$UseSSL,$ErrorAction); if ($Authentication -ne 'Negotiate') { throw 'Authentication weakened' } }
     Enable-PBSGuiWinRM | Out-Null
     if ($script:calls -ne 1) { throw 'Opt-in setup did not execute exactly once.' }
+}
+$passed++
+$module=New-TestModule
+& $module {
+    function script:Assert-PBSGuiLocalAdministrator { }
+    function script:Get-NetFirewallRule { param($Name,$ErrorAction); if ($Name -eq 'PBSGui-WinRM') { [pscustomobject]@{Group='Foreign owner'} } }
+    function script:Enable-PSRemoting { throw 'UNSAFE: foreign rule changed' }
+    try { Enable-PBSGuiWinRM; throw 'Foreign WinRM rule accepted' } catch { if ($_.Exception.Message -notmatch 'owned by another') { throw } }
+}
+$passed++
+$module=New-TestModule
+& $module {
+    $script:reads=0; $script:restored=@()
+    function script:Assert-PBSGuiLocalAdministrator { }
+    function script:Get-NetFirewallRule {
+        param($Name,$ErrorAction)
+        if ($Name -eq 'WINRM-*') {
+            $script:reads++
+            [pscustomobject]@{Name='WINRM-off';Enabled='False'}
+            [pscustomobject]@{Name='WINRM-on';Enabled='True'}
+            if ($script:reads -gt 1) { [pscustomobject]@{Name='WINRM-new';Enabled='True'} }
+        }
+    }
+    function script:Enable-PSRemoting { param([switch]$Force,$ErrorAction); throw 'Windows setup fixture failure' }
+    function script:Set-NetFirewallRule {
+        param($Name,$Enabled,$ErrorAction)
+        $expected=if ($Name -eq 'WINRM-on') { 'True' } else { 'False' }
+        if ($Enabled -ne $expected) { throw 'Windows firewall state changed on failed setup' }
+        $script:restored+=$Name
+    }
+    function script:New-NetFirewallRule { throw 'UNSAFE: opened access after failed setup' }
+    try { Enable-PBSGuiWinRM; throw 'Failed setup accepted' } catch { if ($_.Exception.Message -notmatch 'Windows setup fixture failure') { throw } }
+    if ($script:restored.Count -ne 3) { throw 'Built-in rules were not restored on failure' }
 }
 $passed++
 $module=New-TestModule
@@ -34,12 +76,13 @@ $module=New-TestModule
             @('PBSGui-Web','PBSGui web administration',''),
             @('PBSGui-Web-Port-8097','helper','PBSGui Engine Port Access'),
             @('{manual-guid}','PBSGui web 8097',''),
+            @('PBSGui-WinRM','PBSGui Windows remote management','PBSGui Remote Management'),
             @('foreign','Other application',''),
             @('PBSGui-Web-Port-9999','Foreign helper owner','Other group')
         )) { [pscustomobject]@{Name=$item[0];DisplayName=$item[1];Group=$item[2]} }
     }
     $names=@(Get-PBSGuiOwnedFirewallRules | ForEach-Object Name)
-    if ($names.Count -ne 3 -or 'foreign' -in $names -or 'PBSGui-Web-Port-9999' -in $names) { throw 'Firewall ownership filtering failed' }
+    if ($names.Count -ne 4 -or 'foreign' -in $names -or 'PBSGui-Web-Port-9999' -in $names) { throw 'Firewall ownership filtering failed' }
 }
 $passed++
 # Explicit credentials and SSL must be forwarded; never serialize the password.

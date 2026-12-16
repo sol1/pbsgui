@@ -8,6 +8,7 @@ param(
     [string]$ComputerName='localhost',
     [Management.Automation.PSCredential]$Credential,
     [switch]$UseSSL,
+    [string[]]$WinRMRemoteAddress=@('LocalSubnet'),
     [switch]$Wipe
 )
 $ErrorActionPreference='Stop'
@@ -24,7 +25,7 @@ try {
             $result | Format-List
             if (-not $result.Success) { exit 1 }
         }
-        EnableWinRM { Enable-PBSGuiWinRM }
+        EnableWinRM { Enable-PBSGuiWinRM -RemoteAddress $WinRMRemoteAddress }
         Uninstall { Remove-PBSGuiLocalInstallation -InstallDirectory $InstallDirectory -ExpectedComputerName $ExpectedComputerName -Wipe:$Wipe }
         PurgeCurrentUserCredentials { Remove-PBSGuiCurrentCredentials }
     }
