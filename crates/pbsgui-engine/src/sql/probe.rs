@@ -48,8 +48,9 @@ pub async fn probe(
     port: Option<u16>,
     auth: &SqlAuth,
     password: Option<&str>,
+    trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
 ) -> anyhow::Result<SqlProbe> {
-    let mut client = connect(server, port, auth, password).await?;
+    let mut client = connect(server, port, auth, password, trust).await?;
     let identity = identity(&mut client).await?;
     let databases = databases(&mut client).await?;
     let topology = topology(&mut client, &identity, &databases).await;
@@ -157,6 +158,7 @@ pub(crate) async fn connect(
     port: Option<u16>,
     auth: &SqlAuth,
     password: Option<&str>,
+    trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
 ) -> anyhow::Result<SqlClient> {
     let host = server.split('\\').next().unwrap_or(server).to_string();
     let port = port.unwrap_or(1433);
@@ -168,6 +170,7 @@ pub(crate) async fn connect(
     // Require encryption and authenticate the SQL host. Install the server's
     // issuing CA in the engine service identity's trust store for private PKI.
     config.encryption(tiberius::EncryptionLevel::Required);
+    super::certificate::configure(&mut config, trust)?;
 
     let tcp = TcpStream::connect((host.as_str(), port))
         .await
@@ -175,7 +178,7 @@ pub(crate) async fn connect(
     tcp.set_nodelay(true)?;
     Client::connect(config, tcp.compat_write())
         .await
-        .context("SQL Server login failed; encrypted connections require a trusted certificate matching the SQL host name")
+        .context("SQL Server login failed; use a valid server certificate or preview and explicitly accept its certificate in the SQL connection")
 }
 
 /// What [`crate::sql::plan::decide`] needs to know about `database` here: its

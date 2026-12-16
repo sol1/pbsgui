@@ -11,7 +11,7 @@
   const STREAMING = new Set(["run_job", "restore", "restore_sql", "restore_sql_to_file"]);
   const COMMANDS = new Set([
     "list_jobs", "save_job", "delete_job", "run_job", "cancel_job", "list_running",
-    "list_snapshots", "list_files", "restore", "discover_sql", "probe_sql", "check_sql",
+    "list_snapshots", "list_files", "restore", "discover_sql", "probe_sql", "check_sql", "preview_sql_certificate",
     "list_sql_snapshots", "get_sql_restore_window", "restore_sql", "restore_sql_to_file",
     "list_sql_connections", "save_sql_connection", "delete_sql_connection", "list_relay_agents",
     "list_pbs_servers", "save_pbs_server", "delete_pbs_server", "test_pbs_server",
@@ -88,6 +88,7 @@
       case "files": return reply.files;
       case "sql_instances": return reply.instances;
       case "sql_probe": return reply.probe;
+      case "sql_certificate_preview": return reply.certificate;
       case "sql_checks": return reply.checks;
       case "sql_restore_window": return reply.window;
       case "sql_connections": return reply.connections;

@@ -137,16 +137,33 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             let _ = responder.send(&Reply::SqlInstances { instances }).await;
         }
 
+        Request::PreviewSqlCertificate { server, port } => {
+            let reply = match crate::sql::certificate::preview(&server, port).await {
+                Ok(certificate) => Reply::SqlCertificatePreview { certificate },
+                Err(error) => Reply::Error {
+                    message: format!("{error:#}"),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
         Request::ProbeSql {
             server,
             port,
             auth,
             password,
             connection_id,
+            trust_server_certificate,
         } => {
             let reply = match sql_password(password, connection_id.as_deref()) {
                 Ok(password) => {
-                    match crate::sql::probe::probe(&server, port, &auth, password.as_deref()).await
+                    match crate::sql::probe::probe(
+                        &server,
+                        port,
+                        &auth,
+                        password.as_deref(),
+                        trust_server_certificate.as_ref(),
+                    )
+                    .await
                     {
                         Ok(probe) => Reply::SqlProbe { probe },
                         Err(e) => Reply::Error {
@@ -167,11 +184,18 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             auth,
             password,
             connection_id,
+            trust_server_certificate,
         } => {
             let reply = match sql_password(password, connection_id.as_deref()) {
                 Ok(password) => Reply::SqlChecks {
-                    checks: crate::sql::check::check(&server, port, &auth, password.as_deref())
-                        .await,
+                    checks: crate::sql::check::check(
+                        &server,
+                        port,
+                        &auth,
+                        password.as_deref(),
+                        trust_server_certificate.as_ref(),
+                    )
+                    .await,
                 },
                 Err(e) => Reply::Error {
                     message: format!("{e:#}"),
@@ -251,6 +275,7 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
         Request::SaveSqlConnection { connection, secret } => {
             let id = connection.id.clone();
             let result = (|| -> anyhow::Result<()> {
+                crate::sql::certificate::validate(connection.trust_server_certificate.as_ref())?;
                 connstore::sql_connections().ensure_writable()?;
                 if let Some(secret) = secret {
                     secrets::set(&connstore::sql_secret_key(&id), &secret)?;
@@ -834,9 +859,15 @@ async fn preflight_restore_target(
     conn: &pbsgui_ipc::SqlConnection,
     password: Option<&str>,
 ) -> anyhow::Result<()> {
-    let mut client = crate::sql::probe::connect(&conn.server, conn.port, &conn.auth, password)
-        .await
-        .with_context(|| format!("cannot reach the target SQL Server {}", conn.server))?;
+    let mut client = crate::sql::probe::connect(
+        &conn.server,
+        conn.port,
+        &conn.auth,
+        password,
+        conn.trust_server_certificate.as_ref(),
+    )
+    .await
+    .with_context(|| format!("cannot reach the target SQL Server {}", conn.server))?;
     let is_sysadmin = client
         .simple_query("SELECT IS_SRVROLEMEMBER('sysadmin')")
         .await?
@@ -904,6 +935,7 @@ async fn run_restore_full(
             ctx.conn.port,
             &ctx.conn.auth,
             ctx.password.as_deref(),
+            ctx.conn.trust_server_certificate.as_ref(),
             database,
             target_database,
             relay_agent,
@@ -936,6 +968,7 @@ async fn run_restore_full(
             ctx.conn.port,
             &ctx.conn.auth,
             ctx.password.as_deref(),
+            ctx.conn.trust_server_certificate.as_ref(),
             database,
             target_database,
             image,
@@ -1025,6 +1058,7 @@ async fn run_restore_pit(
             ctx.conn.port,
             &ctx.conn.auth,
             ctx.password.as_deref(),
+            ctx.conn.trust_server_certificate.as_ref(),
             database,
             target_database,
             relay_agent,
@@ -1064,6 +1098,7 @@ async fn run_restore_pit(
             ctx.conn.port,
             &ctx.conn.auth,
             ctx.password.as_deref(),
+            ctx.conn.trust_server_certificate.as_ref(),
             database,
             target_database,
             steps,

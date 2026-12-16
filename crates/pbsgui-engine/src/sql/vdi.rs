@@ -304,6 +304,7 @@ pub async fn backup_database_to_file(
     _port: Option<u16>,
     _auth: &SqlAuth,
     _password: Option<&str>,
+    _trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
     _database: &str,
     _output_path: &str,
 ) -> anyhow::Result<u64> {
@@ -318,6 +319,7 @@ pub async fn backup_database_to_pbs<F: FnMut(&BackupProgress) + Send>(
     _port: Option<u16>,
     _auth: &SqlAuth,
     _password: Option<&str>,
+    _trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
     _database: &str,
     _params: &SessionParams,
     _archive_name: &str,
@@ -341,6 +343,7 @@ pub async fn restore_database_from_image(
     _port: Option<u16>,
     _auth: &SqlAuth,
     _password: Option<&str>,
+    _trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
     _source_database: &str,
     _target_database: &str,
     _image: Vec<u8>,
@@ -357,6 +360,7 @@ pub async fn restore_chain(
     _port: Option<u16>,
     _auth: &SqlAuth,
     _password: Option<&str>,
+    _trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
     _source_database: &str,
     _target_database: &str,
     _steps: Vec<(bool, Vec<u8>)>,
@@ -375,6 +379,7 @@ pub async fn restore_database_streamed(
     _port: Option<u16>,
     _auth: &SqlAuth,
     _password: Option<&str>,
+    _trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
     _source_database: &str,
     _target_database: &str,
     _relay_agent: Option<&str>,
@@ -396,6 +401,7 @@ pub async fn restore_chain_streamed(
     _port: Option<u16>,
     _auth: &SqlAuth,
     _password: Option<&str>,
+    _trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
     _source_database: &str,
     _target_database: &str,
     _relay_agent: Option<&str>,
@@ -559,10 +565,11 @@ mod windows_impl {
         port: Option<u16>,
         auth: &SqlAuth,
         password: Option<&str>,
+        trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
         database: &str,
         output_path: &str,
     ) -> anyhow::Result<u64> {
-        let mut client = probe::connect(server, port, auth, password).await?;
+        let mut client = probe::connect(server, port, auth, password, trust).await?;
         let set_name = format!("pbsgui-{}", Uuid::new_v4());
 
         if let Some(parent) = std::path::Path::new(output_path).parent() {
@@ -606,6 +613,7 @@ mod windows_impl {
         port: Option<u16>,
         auth: &SqlAuth,
         password: Option<&str>,
+        trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
         database: &str,
         params: &SessionParams,
         archive_name: &str,
@@ -617,7 +625,7 @@ mod windows_impl {
         backup_type: SqlBackupType,
         copy_only: bool,
     ) -> anyhow::Result<BackupStats> {
-        let mut client = probe::connect(server, port, auth, password).await?;
+        let mut client = probe::connect(server, port, auth, password, trust).await?;
         let set_name = format!("pbsgui-{}", Uuid::new_v4());
 
         // Bounded so SQL throttles to the PBS upload rate rather than buffering
@@ -821,12 +829,13 @@ mod windows_impl {
         port: Option<u16>,
         auth: &SqlAuth,
         password: Option<&str>,
+        trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
         source_database: &str,
         target_database: &str,
         image: Vec<u8>,
         force_relocate: bool,
     ) -> anyhow::Result<()> {
-        let mut client = probe::connect(server, port, auth, password).await?;
+        let mut client = probe::connect(server, port, auth, password, trust).await?;
         let target = target_database.replace(']', "]]");
         let instance = super::instance_of(server).map(str::to_string);
 
@@ -868,6 +877,7 @@ mod windows_impl {
         port: Option<u16>,
         auth: &SqlAuth,
         password: Option<&str>,
+        trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
         source_database: &str,
         target_database: &str,
         steps: Vec<(bool, Vec<u8>)>,
@@ -877,7 +887,7 @@ mod windows_impl {
         if steps.is_empty() {
             anyhow::bail!("empty restore chain");
         }
-        let mut client = probe::connect(server, port, auth, password).await?;
+        let mut client = probe::connect(server, port, auth, password, trust).await?;
         let target = target_database.replace(']', "]]");
         let instance = super::instance_of(server).map(str::to_string);
         let new_name = force_relocate || !source_database.eq_ignore_ascii_case(target_database);
@@ -1084,6 +1094,7 @@ mod windows_impl {
         port: Option<u16>,
         auth: &SqlAuth,
         password: Option<&str>,
+        trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
         source_database: &str,
         target_database: &str,
         relay_agent: Option<&str>,
@@ -1093,7 +1104,7 @@ mod windows_impl {
         files: &[crate::sql::backupmeta::SqlBackupFile],
         force_relocate: bool,
     ) -> anyhow::Result<()> {
-        let mut client = probe::connect(server, port, auth, password).await?;
+        let mut client = probe::connect(server, port, auth, password, trust).await?;
         let target = target_database.replace(']', "]]");
         let instance = super::instance_of(server).map(str::to_string);
         let moves = if !force_relocate && source_database.eq_ignore_ascii_case(target_database) {
@@ -1124,6 +1135,7 @@ mod windows_impl {
         port: Option<u16>,
         auth: &SqlAuth,
         password: Option<&str>,
+        trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
         source_database: &str,
         target_database: &str,
         relay_agent: Option<&str>,
@@ -1136,7 +1148,7 @@ mod windows_impl {
         if steps.is_empty() {
             anyhow::bail!("empty restore chain");
         }
-        let mut client = probe::connect(server, port, auth, password).await?;
+        let mut client = probe::connect(server, port, auth, password, trust).await?;
         let target = target_database.replace(']', "]]");
         let instance = super::instance_of(server).map(str::to_string);
         let new_name = force_relocate || !source_database.eq_ignore_ascii_case(target_database);

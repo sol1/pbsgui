@@ -347,12 +347,23 @@
             </label>
           </div>
           <label class="enc-toggle">
+            <input id="sqlc-trust" type="checkbox" />
+            <span>Trust server certificate</span>
+          </label>
+          <div id="sqlc-cert-panel" class="hidden">
+            <p class="help muted">Preview and explicitly accept this server's certificate. The accepted certificate can be self-signed, expired or have a different hostname. Encryption stays required. A different certificate requires acceptance again.</p>
+            <button id="sqlc-cert-preview" type="button">Preview certificate</button>
+            <div id="sqlc-cert-details"></div>
+            <p id="sqlc-cert-status" role="status"></p>
+            <button id="sqlc-cert-accept" type="button" disabled>Accept this certificate</button>
+          </div>
+          <label class="enc-toggle">
             <input id="sqlc-fci" type="checkbox" />
             <span>Failover Cluster Instance (skip the backup, instead of failing, on a node where
               it is not running)</span>
           </label>
           <div class="actions">
-            <button type="submit" class="primary">Save connection</button>
+            <button id="sqlc-save" type="submit" class="primary">Save connection</button>
             <button id="sqlc-test" type="button">Test</button>
             <button id="sqlc-cancel" type="button">Cancel</button>
           </div>

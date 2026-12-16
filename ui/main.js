@@ -716,6 +716,7 @@ async function loadDatabasesForConn() {
       auth: conn.auth,
       password: null,
       connectionId: conn.id,
+      trustServerCertificate: conn.trust_server_certificate ?? null,
     });
     sqlDbModels = {};
     sqlDbAg = {};
@@ -1727,6 +1728,59 @@ function renderSqlDatabases(databases) {
 
 // The saved connection being edited, or null when adding a new one.
 let editingSqlConn = null;
+let sqlCertAccepted = null;
+let sqlCertPreview = null;
+let sqlCertGeneration = 0;
+let sqlCertLoading = false;
+
+function sqlCertificateTarget() {
+  const server = el("sqlc-server").value.trim();
+  const text = el("sqlc-port").value.trim();
+  const port = text ? Number(text) : 1433;
+  if (!server || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Enter a SQL server and a port between 1 and 65535.");
+  return { server, port, key: `${server.toLowerCase()}|${port}` };
+}
+
+function renderSqlCertificate() {
+  const checked = el("sqlc-trust").checked;
+  let target;
+  try { target = sqlCertificateTarget(); } catch { target = null; }
+  const accepted = checked && target && sqlCertAccepted?.target === target.key;
+  el("sqlc-cert-panel").classList.toggle("hidden", !checked);
+  el("sqlc-cert-preview").disabled = sqlCertLoading;
+  el("sqlc-cert-accept").disabled = !checked || sqlCertLoading || !sqlCertPreview || sqlCertPreview.target !== target?.key || !!accepted;
+  el("sqlc-save").disabled = el("sqlc-test").disabled = checked && (!accepted || sqlCertLoading);
+  el("sqlc-cert-status").textContent = accepted ? `Accepted certificate SHA-256: ${sqlCertAccepted.sha256}` : sqlCertLoading ? "Reading the server certificate without logging in…" : "Preview the certificate, then select Accept this certificate before testing or saving.";
+}
+
+function resetSqlCertificate() {
+  sqlCertGeneration++;
+  sqlCertAccepted = sqlCertPreview = null;
+  sqlCertLoading = false;
+  el("sqlc-cert-details").innerHTML = "";
+  renderSqlCertificate();
+}
+
+async function previewSqlCertificate() {
+  let target;
+  try { target = sqlCertificateTarget(); } catch (error) { el("sqlc-cert-status").textContent = error.message; return; }
+  const generation = ++sqlCertGeneration;
+  sqlCertAccepted = sqlCertPreview = null;
+  sqlCertLoading = true;
+  el("sqlc-cert-details").innerHTML = "";
+  renderSqlCertificate();
+  try {
+    const certificate = await invoke("preview_sql_certificate", { server: target.server, port: target.port });
+    if (generation !== sqlCertGeneration || !el("sqlc-trust").checked) return;
+    sqlCertPreview = { ...certificate, target: target.key };
+    const rows = [["Server", `${certificate.server}:${certificate.port}`], ["Subject", certificate.subject], ["Issuer", certificate.issuer], ["Valid from", certificate.not_before], ["Valid until", certificate.not_after], ["Names", certificate.dns_names.join(", ")], ["SHA-256", certificate.sha256]];
+    el("sqlc-cert-details").innerHTML = `<dl>${rows.map(([name, value]) => `<dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd>`).join("")}</dl><details><summary>Certificate PEM</summary><pre>${escapeHtml(certificate.pem)}</pre></details>`;
+  } catch (error) {
+    if (generation === sqlCertGeneration) el("sqlc-cert-details").textContent = String(error);
+  } finally {
+    if (generation === sqlCertGeneration) { sqlCertLoading = false; renderSqlCertificate(); }
+  }
+}
 
 const sqlAuthHelp = {
   integrated:
@@ -1756,6 +1810,13 @@ function openSqlConnForm(conn, prefill) {
   el("sqlc-pass").value = "";
   el("sqlc-fci").checked = !!(conn ? conn.failover_cluster : prefill?.fci);
   el("sqlc-checks").innerHTML = "";
+  sqlCertGeneration++;
+  sqlCertPreview = null;
+  sqlCertLoading = false;
+  el("sqlc-trust").checked = !!conn?.trust_server_certificate;
+  sqlCertAccepted = conn?.trust_server_certificate ? { ...conn.trust_server_certificate, target: sqlCertificateTarget().key } : null;
+  el("sqlc-cert-details").innerHTML = "";
+  renderSqlCertificate();
   updateSqlAuthFields();
   el("sqlc-form").classList.remove("hidden");
   el("sqlc-form").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1763,6 +1824,7 @@ function openSqlConnForm(conn, prefill) {
 }
 
 function closeSqlConnForm() {
+  sqlCertGeneration++;
   editingSqlConn = null;
   el("sqlc-form").classList.add("hidden");
   el("sqlc-pass").value = "";
@@ -1810,7 +1872,12 @@ function gatherSqlConnForm() {
     auth,
     failover_cluster: el("sqlc-fci").checked,
     relay_agent: editingSqlConn?.relay_agent ?? null,
+    trust_server_certificate: null,
   };
+  if (el("sqlc-trust").checked) {
+    if (sqlCertLoading || sqlCertAccepted?.target !== sqlCertificateTarget().key) throw "Preview and explicitly accept the SQL server certificate before testing or saving.";
+    connection.trust_server_certificate = { sha256: sqlCertAccepted.sha256 };
+  }
   return { connection, secret };
 }
 
@@ -1833,6 +1900,7 @@ async function testSqlConnForm() {
       password: form.secret,
       // With no new password, test with the one saved for this connection.
       connectionId: form.secret ? null : editingSqlConn?.id || null,
+      trustServerCertificate: form.connection.trust_server_certificate,
     });
     el("sqlc-checks").innerHTML = checks.map(renderCheck).join("");
   } catch (err) {
@@ -2606,6 +2674,15 @@ window.addEventListener("DOMContentLoaded", async () => {
   el("add-sql-conn").onclick = () => openSqlConnForm(null, null);
   el("sqlc-form").onsubmit = submitSqlConnForm;
   el("sqlc-auth").onchange = updateSqlAuthFields;
+  el("sqlc-trust").onchange = () => { resetSqlCertificate(); if (el("sqlc-trust").checked) previewSqlCertificate(); };
+  el("sqlc-server").addEventListener("input", resetSqlCertificate);
+  el("sqlc-port").addEventListener("input", resetSqlCertificate);
+  el("sqlc-cert-preview").onclick = previewSqlCertificate;
+  el("sqlc-cert-accept").onclick = () => {
+    if (!sqlCertPreview || sqlCertLoading || sqlCertPreview.target !== sqlCertificateTarget().key) return;
+    sqlCertAccepted = { sha256: sqlCertPreview.sha256, target: sqlCertPreview.target };
+    renderSqlCertificate();
+  };
   el("sqlc-test").onclick = testSqlConnForm;
   el("sqlc-cancel").onclick = closeSqlConnForm;
   el("pbs-form").addEventListener("submit", savePbsServer);

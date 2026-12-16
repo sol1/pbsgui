@@ -137,6 +137,11 @@ pub async fn run() -> anyhow::Result<()> {
             }
         },
         Command::Sql { action } => match action {
+            Sql::Certificate { server, port } => {
+                client
+                    .execute(Request::PreviewSqlCertificate { server, port })
+                    .await?;
+            }
             Sql::List => {
                 client.execute(Request::ListSqlConnections).await?;
             }
@@ -174,6 +179,7 @@ pub async fn run() -> anyhow::Result<()> {
                         auth: c.auth,
                         password: secret.read("SQL password", false)?,
                         connection_id: Some(c.id),
+                        trust_server_certificate: c.trust_server_certificate,
                     })
                     .await?;
             }
@@ -186,6 +192,7 @@ pub async fn run() -> anyhow::Result<()> {
                         auth: c.auth,
                         password: secret.read("SQL password", false)?,
                         connection_id: Some(c.id),
+                        trust_server_certificate: c.trust_server_certificate,
                     })
                     .await?;
             }

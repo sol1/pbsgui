@@ -8,6 +8,7 @@
 //! to PBS. The VDI connection must be `sysadmin`.
 
 pub mod backupmeta;
+pub(crate) mod certificate;
 pub mod check;
 pub mod discover;
 pub mod plan;

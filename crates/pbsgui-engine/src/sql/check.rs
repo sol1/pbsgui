@@ -15,10 +15,11 @@ pub async fn check(
     port: Option<u16>,
     auth: &SqlAuth,
     password: Option<&str>,
+    trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
 ) -> Vec<SqlCheck> {
     let mut checks = Vec::new();
 
-    let mut client = match probe::connect(server, port, auth, password).await {
+    let mut client = match probe::connect(server, port, auth, password, trust).await {
         Ok(client) => {
             checks.push(ok("Connectivity", "Connected to the instance."));
             client

@@ -430,12 +430,31 @@ async fn save_metrics(settings: MetricsSettings) -> Result<MetricsSettings, Stri
 
 /// Connect to one instance and report its version, topology, and databases.
 #[tauri::command]
+async fn preview_sql_certificate(
+    server: String,
+    port: Option<u16>,
+) -> Result<pbsgui_ipc::SqlCertificatePreview, String> {
+    let replies = request_all(Request::PreviewSqlCertificate { server, port }).await?;
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies
+        .into_iter()
+        .find_map(|reply| match reply {
+            Reply::SqlCertificatePreview { certificate } => Some(certificate),
+            _ => None,
+        })
+        .ok_or_else(|| "Engine returned no SQL certificate".into())
+}
+
+#[tauri::command]
 async fn probe_sql(
     server: String,
     port: Option<u16>,
     auth: SqlAuth,
     password: Option<String>,
     connection_id: Option<String>,
+    trust_server_certificate: Option<pbsgui_ipc::SqlCertificateTrust>,
 ) -> Result<SqlProbe, String> {
     let replies = request_all(Request::ProbeSql {
         server,
@@ -443,6 +462,7 @@ async fn probe_sql(
         auth,
         password,
         connection_id,
+        trust_server_certificate,
     })
     .await?;
     if let Some(err) = first_error(&replies) {
@@ -555,6 +575,7 @@ async fn check_sql(
     auth: SqlAuth,
     password: Option<String>,
     connection_id: Option<String>,
+    trust_server_certificate: Option<pbsgui_ipc::SqlCertificateTrust>,
 ) -> Result<Vec<SqlCheck>, String> {
     let replies = request_all(Request::CheckSql {
         server,
@@ -562,6 +583,7 @@ async fn check_sql(
         auth,
         password,
         connection_id,
+        trust_server_certificate,
     })
     .await?;
     if let Some(err) = first_error(&replies) {
@@ -747,6 +769,7 @@ pub fn run() {
         list_files,
         restore,
         discover_sql,
+        preview_sql_certificate,
         probe_sql,
         check_sql,
         list_sql_snapshots,

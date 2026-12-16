@@ -270,6 +270,7 @@ pub(crate) async fn job(client: &Client, existing: Option<Job>) -> anyhow::Resul
                     port: c.port,
                     auth: c.auth.clone(),
                     password: None,
+                    trust_server_certificate: c.trust_server_certificate.clone(),
                     connection_id: Some(c.id.clone()),
                 })
                 .await
@@ -467,6 +468,7 @@ pub(crate) async fn sql(client: &Client, existing: Option<SqlConnection>) -> any
         auth: SqlAuth::Integrated,
         failover_cluster: false,
         relay_agent: None,
+        trust_server_certificate: None,
     });
     c.name = required("Connection name", &c.name)?;
     c.server = required("SQL server / HOST\\INSTANCE", &c.server)?;
@@ -510,6 +512,30 @@ pub(crate) async fn sql(client: &Client, existing: Option<SqlConnection>) -> any
     };
     if is_new && auth != 1 && secret.is_none() {
         bail!("a new login needs its secret");
+    }
+    if yes(
+        "Trust a previewed server certificate even if it is invalid?",
+        c.trust_server_certificate.is_some(),
+    )? {
+        let certificate = match client
+            .query(Request::PreviewSqlCertificate {
+                server: c.server.clone(),
+                port: c.port,
+            })
+            .await?
+        {
+            Reply::SqlCertificatePreview { certificate } => certificate,
+            _ => bail!("Engine returned no SQL certificate"),
+        };
+        println!("SQL certificate for {}:{}\nSubject: {}\nIssuer: {}\nValid from: {}\nValid until: {}\nNames: {}\nSHA-256: {}\n{}",certificate.server,certificate.port,certificate.subject,certificate.issuer,certificate.not_before,certificate.not_after,certificate.dns_names.join(", "),certificate.sha256,certificate.pem);
+        if !confirm("Accept this exact certificate without CA, hostname or date validation?")? {
+            bail!("Certificate was not accepted; connection unchanged");
+        }
+        c.trust_server_certificate = Some(pbsgui_ipc::SqlCertificateTrust {
+            sha256: certificate.sha256,
+        });
+    } else {
+        c.trust_server_certificate = None;
     }
     c.failover_cluster = yes("Failover Cluster Instance?", c.failover_cluster)?;
     let relay = ask(
@@ -958,6 +984,7 @@ async fn sql_menu(client: &Client) -> anyhow::Result<()> {
                     port: c.port,
                     auth: c.auth,
                     password: None,
+                    trust_server_certificate: c.trust_server_certificate.clone(),
                     connection_id: Some(c.id),
                 })
                 .await?;
@@ -969,6 +996,7 @@ async fn sql_menu(client: &Client) -> anyhow::Result<()> {
                     port: c.port,
                     auth: c.auth,
                     password: None,
+                    trust_server_certificate: c.trust_server_certificate.clone(),
                     connection_id: Some(c.id),
                 })
                 .await?;

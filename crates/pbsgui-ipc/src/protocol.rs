@@ -398,6 +398,9 @@ pub struct SqlConnection {
     #[serde(default)]
     pub port: Option<u16>,
     pub auth: SqlAuth,
+    /// Explicitly accepted leaf certificate. None keeps normal PKI validation.
+    #[serde(default)]
+    pub trust_server_certificate: Option<SqlCertificateTrust>,
     /// Failover Cluster Instance: the instance runs on one node at a time. When
     /// set, a backup that cannot reach it locally is skipped (this node is not the
     /// active one) instead of failing.
@@ -410,6 +413,24 @@ pub struct SqlConnection {
     /// over TCP either way.
     #[serde(default)]
     pub relay_agent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SqlCertificateTrust {
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SqlCertificatePreview {
+    pub server: String,
+    pub port: u16,
+    pub sha256: String,
+    pub subject: String,
+    pub issuer: String,
+    pub not_before: String,
+    pub not_after: String,
+    pub dns_names: Vec<String>,
+    pub pem: String,
 }
 
 /// The detected deployment archetype of a SQL Server instance (probe result).
@@ -606,6 +627,11 @@ pub enum Request {
     /// uses the engine's service identity and needs none. When `password` is
     /// absent and `connection_id` names a saved connection, its stored password
     /// is used, so the GUI never has to hold it.
+    PreviewSqlCertificate {
+        server: String,
+        #[serde(default)]
+        port: Option<u16>,
+    },
     ProbeSql {
         server: String,
         #[serde(default)]
@@ -615,6 +641,8 @@ pub enum Request {
         password: Option<String>,
         #[serde(default)]
         connection_id: Option<String>,
+        #[serde(default)]
+        trust_server_certificate: Option<SqlCertificateTrust>,
     },
     /// Run readiness checks against an instance (connectivity, login identity,
     /// and the sysadmin role VDI requires), returning a hint for each failure.
@@ -628,6 +656,8 @@ pub enum Request {
         password: Option<String>,
         #[serde(default)]
         connection_id: Option<String>,
+        #[serde(default)]
+        trust_server_certificate: Option<SqlCertificateTrust>,
     },
     /// List the PBS snapshots for one database of a SQL backup job, by date/time.
     ListSqlSnapshots { job_id: String, database: String },
@@ -747,30 +777,55 @@ pub enum Reply {
     /// Reply to [`Request::Ping`].
     Pong,
     /// Reply to [`Request::ListJobs`].
-    Jobs { jobs: Vec<Job> },
+    Jobs {
+        jobs: Vec<Job>,
+    },
     /// Reply to [`Request::SaveJob`].
-    Saved { id: String },
+    Saved {
+        id: String,
+    },
     /// Reply to [`Request::DeleteJob`].
     Deleted,
     /// Reply to [`Request::ListSnapshots`].
-    Snapshots { snapshots: Vec<SnapshotInfo> },
+    Snapshots {
+        snapshots: Vec<SnapshotInfo>,
+    },
     /// Reply to [`Request::ListFiles`].
-    Files { files: Vec<FileInfo> },
+    Files {
+        files: Vec<FileInfo>,
+    },
     /// Reply to [`Request::DiscoverSql`].
-    SqlInstances { instances: Vec<SqlInstance> },
+    SqlInstances {
+        instances: Vec<SqlInstance>,
+    },
     /// Reply to [`Request::ProbeSql`].
-    SqlProbe { probe: SqlProbe },
+    SqlProbe {
+        probe: SqlProbe,
+    },
+    SqlCertificatePreview {
+        certificate: SqlCertificatePreview,
+    },
     /// Reply to [`Request::CheckSql`].
-    SqlChecks { checks: Vec<SqlCheck> },
+    SqlChecks {
+        checks: Vec<SqlCheck>,
+    },
     /// Reply to [`Request::GetSqlRestoreWindow`].
-    SqlRestoreWindow { window: SqlRestoreWindow },
+    SqlRestoreWindow {
+        window: SqlRestoreWindow,
+    },
     /// Reply to [`Request::ListSqlConnections`].
-    SqlConnections { connections: Vec<SqlConnection> },
+    SqlConnections {
+        connections: Vec<SqlConnection>,
+    },
     /// Reply to [`Request::ListPbsServers`].
-    PbsServers { servers: Vec<PbsServer> },
+    PbsServers {
+        servers: Vec<PbsServer>,
+    },
     /// Reply to the encryption-key requests. `info` is `None` when the job has
     /// no stored key (a `GetEncryptionKey` miss, or after `ClearEncryptionKey`).
-    EncryptionKey { info: Option<EncryptionKeyInfo> },
+    EncryptionKey {
+        info: Option<EncryptionKeyInfo>,
+    },
     /// Reply to [`Request::GetNotifications`]. The flags report whether each
     /// secret is stored, so the UI can show "set" without revealing it.
     Notifications {
@@ -779,21 +834,39 @@ pub enum Reply {
         has_webhook_url: bool,
     },
     /// Reply to [`Request::GetMetrics`] / [`Request::SaveMetrics`].
-    Metrics { settings: MetricsSettings },
+    Metrics {
+        settings: MetricsSettings,
+    },
     /// Reply to [`Request::ListRelayAgents`].
-    RelayAgents { agents: Vec<RelayAgentInfo> },
+    RelayAgents {
+        agents: Vec<RelayAgentInfo>,
+    },
     /// Reply to [`Request::ListRunning`].
-    Running { jobs: Vec<RunningJob> },
+    Running {
+        jobs: Vec<RunningJob>,
+    },
     /// A job run was accepted; progress follows.
-    Accepted { job_id: String },
+    Accepted {
+        job_id: String,
+    },
     /// Progress update (0.0 to 1.0) with a status line.
-    Progress { fraction: f32, message: String },
+    Progress {
+        fraction: f32,
+        message: String,
+    },
     /// A line of log output.
-    Log { line: String },
+    Log {
+        line: String,
+    },
     /// Terminal: a job run finished.
-    Finished { success: bool, message: String },
+    Finished {
+        success: bool,
+        message: String,
+    },
     /// Terminal: the request failed.
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 impl Reply {
@@ -809,6 +882,7 @@ impl Reply {
                 | Reply::Files { .. }
                 | Reply::SqlInstances { .. }
                 | Reply::SqlProbe { .. }
+                | Reply::SqlCertificatePreview { .. }
                 | Reply::SqlChecks { .. }
                 | Reply::SqlRestoreWindow { .. }
                 | Reply::SqlConnections { .. }

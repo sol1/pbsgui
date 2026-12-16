@@ -25,6 +25,7 @@ pub async fn backup_database_to_pbs<F: FnMut(&BackupProgress) + Send + 'static>(
     port: Option<u16>,
     auth: &SqlAuth,
     password: Option<&str>,
+    trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
     database: &str,
     params: &SessionParams,
     archive_name: &str,
@@ -43,7 +44,7 @@ pub async fn backup_database_to_pbs<F: FnMut(&BackupProgress) + Send + 'static>(
         )
     })?;
 
-    let mut client = probe::connect(server, port, auth, password).await?;
+    let mut client = probe::connect(server, port, auth, password, trust).await?;
     let set_name = format!("pbsgui-{}", Uuid::new_v4());
 
     // Command the device session on the agent; when this returns, the device
