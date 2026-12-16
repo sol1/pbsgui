@@ -1,5 +1,9 @@
 # Web interface on Windows Server Core
 
+For local inventory, uninstall/full wipe and optional WinRM setup/diagnostics,
+see [installation and maintenance](INSTALLATION.md#local-maintenance-and-full-wipe).
+These operations run locally without a WinRM connection.
+
 This fork adds a standalone web host and console configuration application. The
 default Cargo build produces the engine, web and full CLI applications; Tauri remains an
 optional desktop client. The headless package needs no desktop shell, WebView2,

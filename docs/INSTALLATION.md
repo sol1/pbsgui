@@ -94,11 +94,80 @@ a Desktop/CLI install, because it depends on the shared engine. Services already
 registered in another directory cause a preflight failure before any are stopped.
 The old engine sidecar filename in the selected directory is migrated automatically.
 
-The graphical uninstaller removes the applications and their services, preserving
-`%ProgramData%\pbsgui` and Windows-stored credentials/encryption keys. Keep an
-independent copy of backup encryption keys before any system migration.
-It also removes the PATH entry and firewall rule when this installer created
-them, preserving pre-existing PATH entries and unrelated firewall rules.
+## Local maintenance and full wipe
+
+Setup offers Install/upgrade or Uninstall. Setup and the installed uninstaller
+offer a **permanently wipe configuration, credentials and encryption keys**
+checkbox. Console setup offers install, inventory, uninstall, full wipe and
+WinRM check/setup. Uninstall without wipe retains settings and credentials.
+
+Run locally on the server from an extracted new package or the new installation,
+in elevated **Windows PowerShell 5.1**. No WinRM session is required:
+
+```powershell
+.\Manage-PBSGui.ps1 -Operation Inventory
+.\Manage-PBSGui.ps1 -Operation Uninstall -ExpectedComputerName ausdbprod01
+# Destructive: delete local PBSGui configuration, certificates and keys too.
+.\Manage-PBSGui.ps1 -Operation Uninstall -Wipe -ExpectedComputerName ausdbprod01
+.\Install-PBSGui.ps1 -Uninstall -Wipe
+# New graphical setup / installed uninstaller, unattended:
+.\pbsgui_VERSION_x64-setup.exe /S /UNINSTALL /WIPE
+& 'C:\Program Files\PBSGui\uninstall.exe' /S /WIPE
+```
+
+Inventory finds standard directories, registered custom directories and service
+executable directories, including the original engine sidecar. Removal stops
+web before engine, removes application files, registrations, shortcuts and exact
+machine/current-user PATH entries. It removes `PBSGui-Web`, helper-owned
+`PBSGui-Web-Port-*`, the owned `PBSGui-WinRM` rule, and manually named `PBSGui web PORT`, `PBSGui web management`
+or `PBSGui web administration` firewall rules, even without older installer
+ownership records. Custom rule names outside these conventions need separate
+review. Unrelated rules and unrelated files in custom directories stay. Broad
+paths and reparse points are rejected before removal.
+
+Full wipe also removes `%ProgramData%\pbsgui` (including generated TLS files) and
+app-specific `au.com.sol1.pbsgui` WebView storage in Windows profiles. It deletes
+generic Credential Manager targets ending in `.pbsgui`, for the invoking account
+and LocalSystem. The SYSTEM helper uses a temporary admin/SYSTEM-only scheduled
+task with timeout and cleanup. Secret blobs are never read/logged. Errors report
+incomplete removal; completed steps are not rolled back. Shared WinRM/WebView2,
+external certificate files, SQL databases and remote PBS repositories stay.
+
+Windows vaults belong to individual accounts. Historical credentials under other
+users cannot be verified from this account. Sign in as each such user and run
+`Manage-PBSGui.ps1 -Operation PurgeCurrentUserCredentials`. A currently configured
+custom service account blocks full wipe before services stop; clear credentials
+as that identity, then remove/reconfigure that service before retrying. A verified
+all-account wipe requires completing these account-specific steps.
+
+## Optional WinRM setup and diagnostics
+
+Both installers offer **Enable Windows PowerShell remoting (WinRM)**, off by
+default. Console unattended setup uses `-EnableWinRM`; graphical setup uses
+`/ENABLEWINRM`. This runs Windows `Enable-PSRemoting -Force` and an authenticated
+local check using Windows authentication defaults. It restores built-in WinRM
+firewall enablement to its previous state and creates `PBSGui-WinRM`: inbound TCP
+5985, WinRM service only, Domain/Private, LocalSubnet. Uninstall removes that rule;
+the shared Windows service/listeners remain configured. It does not change
+TrustedHosts, enable Basic/unencrypted authentication or bypass certificates.
+Windows remoting is shared with other software and is retained on uninstall.
+
+```powershell
+.\Install-PBSGui.ps1 -Components Web -NonInteractive -EnableWinRM
+.\Manage-PBSGui.ps1 -Operation CheckWinRM
+.\Manage-PBSGui.ps1 -Operation EnableWinRM
+# Allow a specific VPN administrator instead of the local subnet:
+.\Manage-PBSGui.ps1 -Operation EnableWinRM -WinRMRemoteAddress 10.10.200.105
+# From the workstation; password is prompted, never stored by PBSGui:
+.\Manage-PBSGui.ps1 -Operation CheckWinRM -ComputerName ausdbprod01 -Credential (Get-Credential)
+# Append -UseSSL for a separately configured, trusted HTTPS WinRM listener.
+```
+
+A Negotiate failure such as `0x80090350` preserves the original error, recommends
+checking credentials/domain trust/SPN/listener/firewall, and states that **no
+install/uninstall was attempted**. A listener alone does not fix authentication.
+The diagnostic only checks WinRM; it never performs a remote installation or
+opens PBSGui's web port. Use local maintenance while authentication is blocked.
 
 ## Build
 

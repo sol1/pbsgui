@@ -7,9 +7,13 @@ param(
     [switch]$NonInteractive,
     [switch]$AddToPath,
     [switch]$OpenFirewall,
+    [switch]$EnableWinRM,
     [string]$FirewallRemoteAddress='LocalSubnet',
     [switch]$ConfigureWebOnly,
     [switch]$Uninstall,
+    [switch]$Wipe,
+    [switch]$Inventory,
+    [switch]$FromUninstaller,
     [ValidateSet('Web','Cli')][string]$LaunchInterface,
     [switch]$PlanOnly
 )
@@ -21,6 +25,33 @@ if ($PSVersionTable.PSVersion.Major -lt 6) {
 }
 Import-Module "$PSScriptRoot/PBSGui.Installer.psm1" -Force
 try {
+    if ($FromUninstaller -and -not $Uninstall) { throw '-FromUninstaller requires -Uninstall.' }
+    if ($Uninstall -and $EnableWinRM) { throw 'WinRM setup is separate from uninstall.' }
+    if ($Inventory) {
+        Import-Module "$PSScriptRoot/PBSGui.Maintenance.psm1" -Force
+        Get-PBSGuiLocalInventory $InstallDirectory | Format-List
+        return
+    }
+    if ($Wipe -and -not $Uninstall) { throw '-Wipe requires -Uninstall.' }
+    if (-not $Components -and -not $CliOnly -and -not $Uninstall -and -not $ConfigureWebOnly -and -not $LaunchInterface -and -not $PlanOnly -and -not $NonInteractive -and -not [Console]::IsInputRedirected) {
+        Write-Host 'PBSGui local setup: 1 Install/upgrade  2 Inventory  3 Uninstall  4 Full wipe  5 WinRM check/setup  0 Exit'
+        $operation=Read-Host 'Operation [1]'
+        switch ($operation) {
+            '0' { return }
+            '2' { & "$PSScriptRoot/Manage-PBSGui.ps1" -Operation Inventory -InstallDirectory $InstallDirectory; return }
+            '3' { $Uninstall=$true }
+            '4' {
+                if ((Read-Host 'Delete PBSGui settings, credentials and encryption keys permanently? Type WIPE') -cne 'WIPE') { return }
+                $Uninstall=$true; $Wipe=$true
+            }
+            '5' {
+                & "$PSScriptRoot/Manage-PBSGui.ps1" -Operation CheckWinRM
+                if ((Read-Host 'Enable Windows PowerShell remoting locally? [y/N]') -match '^(y|yes)$') { & "$PSScriptRoot/Manage-PBSGui.ps1" -Operation EnableWinRM }
+                return
+            }
+            { $_ -notin @('','1') } { throw 'Unknown setup operation.' }
+        }
+    }
     if ($LaunchInterface) {
         if ($LaunchInterface -eq 'Cli') { Start-Process -FilePath (Join-Path $InstallDirectory 'pbsgui-cli.exe') -Verb RunAs }
         else {
@@ -31,7 +62,10 @@ try {
     if ($ConfigureWebOnly -or $Uninstall) {
         if ($Components -or $CliOnly -or $PlanOnly -or ($ConfigureWebOnly -and $Uninstall)) { throw 'Choose one installer operation.' }
         if ($ConfigureWebOnly) { Initialize-PBSGuiWeb -InstallDirectory $InstallDirectory }
-        else { Uninstall-PBSGuiServices -InstallDirectory $InstallDirectory }
+        else {
+            Import-Module "$PSScriptRoot/PBSGui.Maintenance.psm1" -Force
+            Remove-PBSGuiLocalInstallation -InstallDirectory $InstallDirectory -Wipe:$Wipe -FromUninstaller:$FromUninstaller
+        }
         return
     }
     if ($CliOnly) {
@@ -49,5 +83,5 @@ try {
     }
     $plan=Get-PBSGuiInstallPlan -PayloadDirectory $PSScriptRoot -InstallDirectory $InstallDirectory -Components $Components
     if ($PlanOnly) { $plan; return }
-    Install-PBSGuiComponents -Plan $plan -NonInteractive:$NonInteractive -AddToPath:$AddToPath -OpenFirewall:$OpenFirewall -FirewallRemoteAddress $FirewallRemoteAddress
+    Install-PBSGuiComponents -Plan $plan -NonInteractive:$NonInteractive -AddToPath:$AddToPath -OpenFirewall:$OpenFirewall -FirewallRemoteAddress $FirewallRemoteAddress -EnableWinRM:$EnableWinRM
 } catch { Write-Error $_; exit 1 }

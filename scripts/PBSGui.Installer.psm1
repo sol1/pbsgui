@@ -22,7 +22,7 @@ function Get-PBSGuiInstallPlan {
     if (-not $Components) { throw 'A component selection is required.' }
     if (-not [IO.Path]::IsPathRooted($InstallDirectory)) { throw 'Installation directory must be an absolute path.' }
     $selected=if ($Components -eq 'All') { @('Desktop','Web','Cli') } else { @($Components) }
-    $files=@('pbsgui-engine.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1')
+    $files=@('pbsgui-engine.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1')
     if ('Desktop' -in $selected) { $files+= 'pbsgui.exe' }
     if ('Web' -in $selected) { $files+= @('pbsgui-web.exe','pbsgui-config.exe') }
     if ('Cli' -in $selected) { $files+= 'pbsgui-cli.exe' }
@@ -41,7 +41,10 @@ function Invoke-PBSGuiBinary {
 }
 function Assert-PBSGuiServiceLocation {
     param([string]$Name,[string]$Directory)
-    $service=Get-CimInstance Win32_Service -Filter "Name='$Name'"
+    # Inspect the local service registry directly. Installation/removal never
+    # requires a WinRM/CIM session or another computer's credentials.
+    $record=Get-ItemProperty -LiteralPath ("HKLM:\SYSTEM\CurrentControlSet\Services\"+$Name) -Name ImagePath -ErrorAction SilentlyContinue
+    $service=if ($record) { [pscustomobject]@{PathName=[Environment]::ExpandEnvironmentVariables($record.ImagePath)} } else { $null }
     if ($service) {
         $allowed=@((Join-Path $Directory "$Name.exe"))
         if ($Name -eq 'pbsgui-engine') { $allowed+=Join-Path $Directory 'pbsgui-engine-x86_64-pc-windows-msvc.exe' }
@@ -126,7 +129,7 @@ function Assert-PBSGuiDesktopClosed {
     }
 }
 function Install-PBSGuiComponents {
-    param($Plan,[switch]$NonInteractive,[switch]$AddToPath,[switch]$OpenFirewall,[string]$FirewallRemoteAddress='LocalSubnet')
+    param($Plan,[switch]$NonInteractive,[switch]$AddToPath,[switch]$OpenFirewall,[string]$FirewallRemoteAddress='LocalSubnet',[switch]$EnableWinRM)
     Assert-PBSGuiAdministrator
     if ('Desktop' -in $Plan.Components) {
         if (Test-PBSGuiServerCore) { throw 'The original desktop UI requires Windows Desktop Experience. Choose Web or Cli on Server Core.' }
@@ -142,6 +145,11 @@ function Install-PBSGuiComponents {
     if (-not $NonInteractive -and 'Web' -in $Plan.Components -and -not $OpenFirewall) { $OpenFirewall=(Read-Host 'Allow incoming web access through Windows Firewall (Domain/Private, local subnet)? [y/N]') -match '^(y|yes)$' }
     if ('Web' -in $Plan.Components -and (Test-Path -LiteralPath (Join-Path $env:ProgramData 'pbsgui/web.json'))) {
         Invoke-PBSGuiBinary (Join-Path $Plan.PayloadDirectory 'pbsgui-config.exe') @('show')
+    }
+    if (-not $NonInteractive -and -not $EnableWinRM) { $EnableWinRM=(Read-Host 'Enable Windows PowerShell remoting (WinRM) for remote administration? [y/N]') -match '^(y|yes)$' }
+    if ($EnableWinRM) {
+        Import-Module (Join-Path $Plan.PayloadDirectory 'PBSGui.Maintenance.psm1') -Force
+        Enable-PBSGuiWinRM
     }
     # All validation above precedes service interruption or file replacement.
     if ('Web' -in $Plan.Components) { Stop-PBSGuiService 'pbsgui-web' }

@@ -96,6 +96,11 @@ regenerate backup keys as an attempted sign-in fix.
 
 ## Running operational checks
 
+WinRM Negotiate `0x80090350` is a remote-authentication failure, not confirmation
+that installation or removal ran. Use local `Manage-PBSGui.ps1` while remote
+access is blocked. Optional WinRM setup does not repair client credentials/domain
+trust automatically. See [maintenance and remoting]({{wiki}}/Installation-Choices#optional-winrm-setup-and-diagnostics).
+
 ```powershell
 pwsh -File scripts/Test-Operational.ps1 -Profile Offline
 pwsh -File scripts/Test-Operational.ps1 -Profile Package -PackagePath .\dist\pbsgui-server-core-development-windows-x64.zip

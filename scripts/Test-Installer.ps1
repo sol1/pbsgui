@@ -5,7 +5,7 @@ $repo=Split-Path $PSScriptRoot -Parent
 $fixture=Join-Path $repo ('artifacts/installer-tests/'+[Guid]::NewGuid().ToString('N'))
 $payload=Join-Path $fixture 'payload'
 New-Item -ItemType Directory -Path $payload -Force | Out-Null
-foreach ($name in @('pbsgui-engine.exe','pbsgui.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1')) { Set-Content -LiteralPath (Join-Path $payload $name) -Value 'fixture' }
+foreach ($name in @('pbsgui-engine.exe','pbsgui.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1')) { Set-Content -LiteralPath (Join-Path $payload $name) -Value 'fixture' }
 function Assert($Condition,[string]$Message) { if (-not $Condition) { throw $Message } }
 function Expect-Failure([scriptblock]$Action,[string]$Pattern) {
     try { & $Action; throw 'Expected failure was not raised.' } catch { if ($_.Exception.Message -notmatch $Pattern) { throw } }
@@ -18,7 +18,7 @@ foreach ($mode in @('Desktop','Web','Cli','All')) {
     $module=New-TestModule
     $destination=Join-Path $fixture $mode
     $plan=Get-PBSGuiInstallPlan $payload $destination $mode
-    $expected=@('pbsgui-engine.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1')
+    $expected=@('pbsgui-engine.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1')
     if ($mode -in @('Desktop','All')) { $expected+='pbsgui.exe' }
     if ($mode -in @('Web','All')) { $expected+=@('pbsgui-web.exe','pbsgui-config.exe') }
     if ($mode -in @('Cli','All')) { $expected+='pbsgui-cli.exe' }
@@ -61,7 +61,7 @@ $module=New-TestModule
 Expect-Failure { Get-PBSGuiInstallPlan $payload 'relative/path' Cli } 'absolute'
 $headless=Join-Path $fixture 'headless'
 New-Item -ItemType Directory -Path $headless | Out-Null
-foreach ($name in @('pbsgui-engine.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1')) { Copy-Item (Join-Path $payload $name) $headless }
+foreach ($name in @('pbsgui-engine.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1')) { Copy-Item (Join-Path $payload $name) $headless }
 Expect-Failure { Get-PBSGuiInstallPlan $headless (Join-Path $fixture 'missing') All } 'missing pbsgui.exe'
 $passed++
 # Upgrade failures must occur before any service stops or files are replaced.
@@ -92,7 +92,8 @@ foreach ($scenario in @('core','no-webview','foreign-service','dependent-web','d
 $module=New-TestModule
 & $module {
     param($directory)
-    function script:Get-CimInstance { param($ClassName,$Filter); [pscustomobject]@{PathName=$script:servicePath} }
+    function script:Get-ItemProperty { param($LiteralPath,$Name,$ErrorAction); [pscustomobject]@{ImagePath=$script:servicePath} }
+    function script:Get-CimInstance { throw 'UNSAFE: local installer used CIM/WinRM' }
     foreach ($file in @('pbsgui-engine.exe','pbsgui-engine-x86_64-pc-windows-msvc.exe')) {
         $script:servicePath='"'+(Join-Path $directory $file)+'" service run'
         Assert-PBSGuiServiceLocation 'pbsgui-engine' $directory | Out-Null

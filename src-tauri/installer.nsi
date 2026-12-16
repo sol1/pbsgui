@@ -38,20 +38,35 @@ Var FirewallCheckbox
 Var AddPath
 Var OpenFirewall
 Var ExtraOptions
+Var WinRMCheckbox
+Var EnableWinRM
+Var Operation
+Var InstallRadio
+Var RemoveRadio
+Var WipeCheckbox
+Var WipeState
+Var Outcome
 !insertmacro MUI_PAGE_WELCOME
+Page custom ChooseOperation LeaveOperation
 Page custom ChooseComponents LeaveComponents
 Page custom ChooseOptions LeaveOptions
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipInstallPages
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_TEXT "The selected interfaces and shared engine are installed.$\r$\n$\r$\nFor a new web installation, open PBSGui - Configure Web from the Start menu to generate an access key, configure the listener and optional TLS, and start the web service.$\r$\n$\r$\nExisting jobs, credentials and encryption keys are preserved."
+!define MUI_FINISHPAGE_TEXT "$Outcome"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
+UninstPage custom un.ChooseWipe un.LeaveWipe
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
   SetRegView 64
   SetShellVarContext all
+  StrCpy $Operation "Install"
+  StrCpy $WipeState 0
+  StrCpy $EnableWinRM 0
+  StrCpy $Outcome "The selected interfaces and shared engine are installed. For new web setup, run PBSGui - Configure Web. Existing jobs, credentials and encryption keys are preserved."
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "This package requires 64-bit Windows."
     SetErrorLevel 1
@@ -67,11 +82,33 @@ Function .onInit
   ${EndIf}
   ${GetParameters} $Arguments
   ClearErrors
+  ${GetOptions} $Arguments "/UNINSTALL" $0
+  ${IfNot} ${Errors}
+    StrCpy $Operation "Uninstall"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $Arguments "/WIPE" $0
+  ${IfNot} ${Errors}
+    ${If} $Operation != "Uninstall"
+      MessageBox MB_ICONSTOP "/WIPE requires /UNINSTALL."
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
+    StrCpy $WipeState 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $Arguments "/ENABLEWINRM" $0
+  ${IfNot} ${Errors}
+    StrCpy $EnableWinRM 1
+  ${EndIf}
+  ClearErrors
   ${GetOptions} $Arguments "/COMPONENTS=" $Selection
   ${IfNot} ${Errors}
     StrCpy $Components $Selection
   ${EndIf}
-  Call ValidateComponents
+  ${If} $Operation != "Uninstall"
+    Call ValidateComponents
+  ${EndIf}
   StrCpy $AddPath 0
   StrCpy $OpenFirewall 0
   ClearErrors
@@ -86,7 +123,47 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+Function ChooseOperation
+  !insertmacro MUI_HEADER_TEXT "Local installation and maintenance" "All application changes run on this computer; WinRM is optional."
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateRadioButton} 0 12u 100% 20u "Install or upgrade PBSGui"
+  Pop $InstallRadio
+  ${NSD_CreateRadioButton} 0 40u 100% 20u "Uninstall PBSGui, its services and application firewall rules"
+  Pop $RemoveRadio
+  ${NSD_CreateCheckbox} 0 72u 100% 32u "For uninstall: permanently wipe configuration, credentials and encryption keys"
+  Pop $WipeCheckbox
+  ${If} $Operation == "Uninstall"
+    ${NSD_Check} $RemoveRadio
+  ${Else}
+    ${NSD_Check} $InstallRadio
+  ${EndIf}
+  ${If} $WipeState == 1
+    ${NSD_Check} $WipeCheckbox
+  ${EndIf}
+  ${NSD_CreateLabel} 0 112u 100% 36u "Full wipe destroys local backup encryption keys. Windows WinRM and WebView2 are shared components and are retained."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+Function LeaveOperation
+  ${NSD_GetState} $RemoveRadio $0
+  StrCpy $Operation "Install"
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $Operation "Uninstall"
+  ${EndIf}
+  ${NSD_GetState} $WipeCheckbox $WipeState
+  ${If} $Operation == "Install"
+    StrCpy $WipeState 0
+  ${EndIf}
+FunctionEnd
+Function SkipInstallPages
+  ${If} $Operation == "Uninstall"
+    Abort
+  ${EndIf}
+FunctionEnd
+
 Function ChooseOptions
+  Call SkipInstallPages
   !insertmacro MUI_HEADER_TEXT "Optional setup" "Choose whether to update PATH or allow incoming web connections."
   nsDialogs::Create 1018
   Pop $0
@@ -105,13 +182,19 @@ Function ChooseOptions
     EnableWindow $FirewallCheckbox 0
     ${NSD_Uncheck} $FirewallCheckbox
   ${EndIf}
-  ${NSD_CreateLabel} 0 98u 100% 36u "A new web installation applies its firewall choice after web configuration is completed. The port comes from that configuration."
+  ${NSD_CreateCheckbox} 0 94u 100% 26u "Enable Windows PowerShell remoting (WinRM) for remote administration"
+  Pop $WinRMCheckbox
+  ${If} $EnableWinRM == 1
+    ${NSD_Check} $WinRMCheckbox
+  ${EndIf}
+  ${NSD_CreateLabel} 0 126u 100% 26u "Optional WinRM uses a removable PBSGui TCP 5985 rule (Domain/Private, local subnet). Verify client authentication separately."
   Pop $0
   nsDialogs::Show
 FunctionEnd
 Function LeaveOptions
   ${NSD_GetState} $PathCheckbox $AddPath
   ${NSD_GetState} $FirewallCheckbox $OpenFirewall
+  ${NSD_GetState} $WinRMCheckbox $EnableWinRM
 FunctionEnd
 
 Function ValidateComponents
@@ -134,6 +217,7 @@ Function ValidateComponents
 FunctionEnd
 
 Function ChooseComponents
+  Call SkipInstallPages
   !insertmacro MUI_HEADER_TEXT "Choose your interface" "The shared backup engine is installed with every choice."
   nsDialogs::Create 1018
   Pop $0
@@ -188,6 +272,9 @@ Section Install
   ${If} $OpenFirewall == 1
     StrCpy $ExtraOptions "$ExtraOptions -OpenFirewall"
   ${EndIf}
+  ${If} $EnableWinRM == 1
+    StrCpy $ExtraOptions "$ExtraOptions -EnableWinRM"
+  ${EndIf}
   InitPluginsDir
   SetOutPath "$PLUGINSDIR\payload"
   File "/oname=pbsgui.exe" "{{main_binary_path}}"
@@ -197,6 +284,20 @@ Section Install
   {{#each resources}}
   File "/oname={{this.[1]}}" "{{no-escape @key}}"
   {{/each}}
+  ${If} $Operation == "Uninstall"
+    StrCpy $ExtraOptions ""
+    ${If} $WipeState == 1
+      StrCpy $ExtraOptions "-Wipe"
+    ${EndIf}
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\payload\Install-PBSGui.ps1" -Uninstall -InstallDirectory "$INSTDIR" $ExtraOptions'
+    Pop $0
+    ${If} $0 != 0
+      SetErrorLevel 1
+      Abort "Removal incomplete. Review the details above."
+    ${EndIf}
+    StrCpy $Outcome "PBSGui applications, services and application firewall rules removed. Any full-wipe credential limitations are listed in the installation log. Shared Windows remoting remains enabled if previously configured."
+    Goto install_done
+  ${EndIf}
   ; Only desktop selections install WebView2. Web/CLI never need it.
   ${If} $Components == "Desktop"
   ${OrIf} $Components == "All"
@@ -258,18 +359,46 @@ Section Install
     CreateShortcut "$SMPROGRAMS\PBSGui\PBSGui - CLI.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-PBSGui.ps1" -LaunchInterface Cli -InstallDirectory "$INSTDIR"'
   IfFileExists "$INSTDIR\pbsgui-config.exe" 0 +2
     CreateShortcut "$SMPROGRAMS\PBSGui\PBSGui - Configure Web.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-PBSGui.ps1" -LaunchInterface Web -InstallDirectory "$INSTDIR"'
+  install_done:
 SectionEnd
 
 Function un.onInit
   SetRegView 64
   SetShellVarContext all
+  StrCpy $WipeState 0
+  ${GetParameters} $Arguments
+  ClearErrors
+  ${GetOptions} $Arguments "/WIPE" $0
+  ${IfNot} ${Errors}
+    StrCpy $WipeState 1
+  ${EndIf}
+FunctionEnd
+Function un.ChooseWipe
+  !insertmacro MUI_HEADER_TEXT "Uninstall options" "Application firewall rules are removed with PBSGui."
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateCheckbox} 0 20u 100% 48u "Permanently wipe PBSGui configuration, stored credentials and encryption keys"
+  Pop $WipeCheckbox
+  ${If} $WipeState == 1
+    ${NSD_Check} $WipeCheckbox
+  ${EndIf}
+  ${NSD_CreateLabel} 0 82u 100% 56u "Leave unchecked to retain settings and keys for reinstallation. Other Windows user accounts may require their own credential cleanup; the log reports that limitation. Shared WinRM and WebView2 remain installed."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+Function un.LeaveWipe
+  ${NSD_GetState} $WipeCheckbox $WipeState
 FunctionEnd
 Section Uninstall
-  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-PBSGui.ps1" -Uninstall -InstallDirectory "$INSTDIR"'
+  StrCpy $ExtraOptions ""
+  ${If} $WipeState == 1
+    StrCpy $ExtraOptions "-Wipe"
+  ${EndIf}
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-PBSGui.ps1" -Uninstall -FromUninstaller -InstallDirectory "$INSTDIR" $ExtraOptions'
   Pop $0
   ${If} $0 != 0
     SetErrorLevel 1
-    Abort "Service removal failed. Files and configuration have been preserved."
+    Abort "Removal incomplete. Review the details above; some removal steps may already have completed."
   ${EndIf}
   Delete "$INSTDIR\pbsgui.exe"
   Delete "$INSTDIR\pbsgui-engine.exe"
@@ -279,6 +408,8 @@ Section Uninstall
   Delete "$INSTDIR\pbsgui-cli.exe"
   Delete "$INSTDIR\Install-PBSGui.ps1"
   Delete "$INSTDIR\PBSGui.Installer.psm1"
+  Delete "$INSTDIR\Manage-PBSGui.ps1"
+  Delete "$INSTDIR\PBSGui.Maintenance.psm1"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\INSTALLATION.md"
   Delete "$INSTDIR\SECURITY-VALIDATION.md"
