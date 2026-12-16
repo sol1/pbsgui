@@ -76,8 +76,9 @@ build by an in-memory backend. They verify:
 - A nonexistent job run returns failure without invoking VSS, SQL or PBS.
 - Saved PBS secrets stay server-side, survive an update with a blank/absent secret,
   and are removed with their connection.
-- Restarting the HTTP host revokes old sessions while CLI access continues, even
-  with the web host stopped.
+- Applying saved session settings through the managed web restart revokes old
+  sessions, keeps the host process alive and leaves CLI access available before
+  and after restart, even when the web host is subsequently stopped.
 
 PKG-01 validates the **native Windows executables from the ZIP**, including:
 
