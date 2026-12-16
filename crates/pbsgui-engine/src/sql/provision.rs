@@ -111,6 +111,18 @@ pub async fn preview(
     creds: &SqlTemporaryCredentials,
     invoker: bool,
 ) -> anyhow::Result<Value> {
+    preview_inner(plan, creds, invoker).await.map_err(|e| {
+        redact(
+            redact(e, creds.password.as_deref()),
+            plan.windows_password.as_deref(),
+        )
+    })
+}
+async fn preview_inner(
+    plan: &SqlProvisionPlan,
+    creds: &SqlTemporaryCredentials,
+    invoker: bool,
+) -> anyhow::Result<Value> {
     validate(plan)?;
     let mut views = Vec::new();
     let mut available = Vec::<String>::new();
@@ -311,6 +323,17 @@ pub fn save_applied(applied: Applied) -> anyhow::Result<pbsgui_ipc::Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reflected_temporary_credentials_are_redacted_from_errors() {
+        let error = anyhow::anyhow!("SQL returned provision-secret and runtime-secret");
+        let clean = redact(
+            redact(error, Some("provision-secret")),
+            Some("runtime-secret"),
+        )
+        .to_string();
+        assert!(!clean.contains("provision-secret") && !clean.contains("runtime-secret"));
+        assert!(clean.contains("[redacted]"));
+    }
     #[test]
     fn endpoint_matching_preserves_domains_instances_and_default_aliases() {
         assert!(same_server("DB01", "db01.example.test"));

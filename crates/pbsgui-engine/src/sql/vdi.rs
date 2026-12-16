@@ -18,11 +18,11 @@ use std::io::Read;
 use std::sync::mpsc::Receiver;
 
 #[cfg(not(windows))]
+use pbs_client::{CryptConfig, SessionParams};
+#[cfg(not(windows))]
 use pbsgui_ipc::SqlAuth;
 #[cfg(test)]
 use pbsgui_ipc::SqlBackupType;
-#[cfg(not(windows))]
-use tokio_util::sync::CancellationToken;
 
 /// The instance name inside a `HOST` / `HOST\INSTANCE` connection target, for
 /// the VDI device set (`CreateEx` needs the instance name; `None` = default

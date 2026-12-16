@@ -83,7 +83,9 @@ function Test-OperationalPackage([string]$ArchivePath) {
     $firewallCommand=Invoke-OperationalTool (Join-Path $package 'pbsgui-engine.exe') @('port-access','--port','8097','--show-command')
     Assert-Operational ($firewallCommand.Stdout.StartsWith('# Run in PowerShell as Administrator.')) 'Firewall command output is not a saveable PowerShell script.'
     Assert-Operational ($firewallCommand.Stdout.Contains('-LocalPort 8097')) 'Firewall helper did not retain the requested port.'
-    $configFile = Join-Path $script:OperationalOutput 'web.json'
+    $instanceDirectory=Join-Path $script:OperationalOutput 'instance'
+    New-Item -ItemType Directory -Force -Path $instanceDirectory | Out-Null
+    $configFile = Join-Path $instanceDirectory 'web.json'
     $configExe = Join-Path $package 'pbsgui-config.exe'
     $webExe = Join-Path $package 'pbsgui-web.exe'
     $initial = Invoke-OperationalTool $configExe @('--config',$configFile,'reset-key') -SensitiveOutput
@@ -100,7 +102,7 @@ function Test-OperationalPackage([string]$ArchivePath) {
     $configAuth=@('--username','fixture-admin','--password-file',$passwordFile)
     $engineInfo=[Diagnostics.ProcessStartInfo]::new();$engineInfo.FileName=Join-Path $package 'pbsgui-engine.exe'
     $engineInfo.UseShellExecute=$false;$engineInfo.CreateNoWindow=$true;$engineInfo.RedirectStandardOutput=$true;$engineInfo.RedirectStandardError=$true
-    foreach($arg in @('serve','--socket',$config.engine_socket,'--data-directory',$script:OperationalOutput)){$engineInfo.ArgumentList.Add($arg)}
+    foreach($arg in @('serve','--socket',$config.engine_socket,'--data-directory',$instanceDirectory)){$engineInfo.ArgumentList.Add($arg)}
     $process=[Diagnostics.Process]::new();$process.StartInfo=$engineInfo;[void]$process.Start()
     $engine=[pscustomobject]@{Process=$process;Stdout=$process.StandardOutput.ReadToEndAsync();Stderr=$process.StandardError.ReadToEndAsync()}
     $signedIn=$false

@@ -390,7 +390,7 @@ fn load_or_new(path: &std::path::Path) -> anyhow::Result<Config> {
 }
 
 fn print_key(key: &str) {
-    println!("Administrator access key (shown once):\n{key}\nStore it securely. Restart the web service to apply and revoke existing sessions.");
+    println!("Initial setup access key (shown once):\n{key}\nStore it securely. It is used only for first master-administrator creation. Existing accounts sign in with username and password.");
 }
 
 fn show(c: &Config) {
