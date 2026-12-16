@@ -14,3 +14,6 @@
 - [Change history]({{wiki}}/Change-History)
 
 [Development source]({{repo}}/tree/{{branch}}) · [Build artifacts]({{repo}}/actions/workflows/headless.yml)
+
+- [Local accounts and roles](Local-Accounts)
+- [SQL credentials and native staging](SQL-Credentials)

@@ -8,4 +8,5 @@ pub mod backup;
 pub mod proto;
 pub mod server;
 pub mod setup;
+pub(crate) mod staging;
 pub mod tls;

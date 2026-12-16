@@ -391,6 +391,10 @@ pub enum SqlAuth {
 /// auth needs none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SqlConnection {
+    #[serde(default)]
+    pub staging: Option<SqlStaging>,
+    #[serde(default)]
+    pub replicas: Vec<SqlReplica>,
     pub id: String,
     pub name: String,
     /// Connection target: "HOST" or "HOST\\INSTANCE".
@@ -413,6 +417,52 @@ pub struct SqlConnection {
     /// over TCP either way.
     #[serde(default)]
     pub relay_agent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlReplica {
+    pub server: String,
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub relay_agent: Option<String>,
+    #[serde(default)]
+    pub trust_server_certificate: Option<SqlCertificateTrust>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlStaging {
+    pub sql_path: String,
+    pub read_path: String,
+    #[serde(default)]
+    pub databases: Vec<String>,
+    #[serde(default)]
+    pub log_backups: bool,
+    #[serde(default)]
+    pub follow_primary: bool,
+    #[serde(default)]
+    pub writer_identities: Vec<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlTemporaryCredentials {
+    pub auth: SqlAuth,
+    #[serde(default)]
+    pub password: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlProvisionPlan {
+    pub connection: SqlConnection,
+    pub login_name: String,
+    #[serde(default)]
+    pub windows_account: Option<String>,
+    #[serde(default)]
+    pub windows_password: Option<String>,
+    #[serde(default)]
+    pub windows_integrated: bool,
+    pub databases: Vec<String>,
+    pub log_backups: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -588,6 +638,21 @@ impl std::fmt::Debug for DestCredentials {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
 pub enum Request {
+    SqlProvisionPreview {
+        plan: SqlProvisionPlan,
+        provision: SqlTemporaryCredentials,
+    },
+    SqlProvisionApply {
+        plan: SqlProvisionPlan,
+        provision: SqlTemporaryCredentials,
+        preview_token: String,
+        confirmed: bool,
+    },
+    CheckSqlBackup {
+        connection_id: String,
+        databases: Vec<String>,
+    },
+    ListSqlPending,
     AuthStatus,
     AuthUnlock {
         key: String,
@@ -733,6 +798,8 @@ pub enum Request {
     /// new one), at the given restore `point` (a full snapshot, or a moment in
     /// time replayed from a full plus its log chain). Streams progress.
     RestoreSql {
+        #[serde(default)]
+        restore_credentials: Option<SqlTemporaryCredentials>,
         job_id: String,
         database: String,
         target_database: String,
@@ -875,6 +942,16 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
+    SqlProvisionPreview {
+        view: serde_json::Value,
+    },
+    SqlProvisioned {
+        connection: SqlConnection,
+        message: String,
+    },
+    SqlPending {
+        operations: Vec<serde_json::Value>,
+    },
     AuthStatus {
         initialized: bool,
     },
@@ -1003,7 +1080,10 @@ impl Reply {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            Reply::AuthStatus { .. }
+            Reply::SqlProvisionPreview { .. }
+                | Reply::SqlProvisioned { .. }
+                | Reply::SqlPending { .. }
+                | Reply::AuthStatus { .. }
                 | Reply::AuthSession { .. }
                 | Reply::AuthUser { .. }
                 | Reply::Users { .. }

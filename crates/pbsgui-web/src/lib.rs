@@ -147,14 +147,11 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
     } else {
         Command::Serve
     });
+    if matches!(&command, Command::Configure) {
+        eprintln!("Deployment: {}", deployment_version());
+    }
     let accounts = pbsgui_core::accounts::Store::at(path.with_file_name("users.json"));
-    let machine_action = matches!(
-        &command,
-        Command::Serve
-            | Command::Service {
-                action: ServiceAction::Run
-            }
-    );
+    let machine_action = matches!(&command, Command::Serve | Command::Service { .. });
     let bootstrap_action = matches!(&command, Command::BootstrapKey)
         || (!accounts.initialized()?
             && matches!(&command, Command::ResetKey | Command::Service { .. }));
@@ -184,7 +181,7 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
                 },
             "Config or Admin role required; service and access-key changes require Admin"
         );
-        println!("Signed in: {} ({:?})", user.username, user.role);
+        eprintln!("Signed in: {} ({:?})", user.username, user.role);
     }
     match command {
         Command::BootstrapKey => {

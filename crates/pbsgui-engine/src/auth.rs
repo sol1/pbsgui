@@ -295,5 +295,6 @@ fn allowed(role: UserRole, request: &Request) -> bool {
             | Request::GetEncryptionKey { .. }
             | Request::GetNotifications
             | Request::GetMetrics
+            | Request::ListSqlPending
     )
 }

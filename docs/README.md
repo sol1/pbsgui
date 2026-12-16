@@ -1,5 +1,10 @@
 # pbsgui documentation
 
+
+Core 9: see [local accounts and role setup](LOCAL-ACCOUNTS.md) and
+[native SQL staging, restricted credentials and agent-free Always On](SQL-CREDENTIALS.md).
+Core 9 is an expedited test release; full standard verification is deferred to Core 10.
+
 pbsgui backs up Windows machines and Microsoft SQL Server to a Proxmox Backup
 Server (PBS). It runs as a native Windows app and service. It does full and
 transaction-log SQL backups, browse, and restore to any point in time.

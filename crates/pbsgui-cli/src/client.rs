@@ -21,6 +21,9 @@ pub fn safe(value: &str) -> String {
 
 pub fn output(reply: &Reply, json: bool, reveal: bool, writer: &mut impl Write) -> io::Result<()> {
     let mut value = serde_json::to_value(reply)?;
+    if matches!(reply, Reply::AuthSession { .. }) {
+        value["token"] = "<redacted>".into();
+    }
     if !reveal && matches!(reply, Reply::EncryptionKey { info: Some(info) } if !info.key.is_empty())
     {
         value["info"]["key"] = "<redacted>".into();
@@ -94,6 +97,35 @@ impl Client {
     }
 
     async fn exchange(&self, request: Request, emit: bool) -> anyhow::Result<Reply> {
+        if matches!(
+            &request,
+            Request::SqlProvisionPreview { .. } | Request::SqlProvisionApply { .. }
+        ) {
+            let executable = std::env::current_exe()?
+                .parent()
+                .context("CLI has no parent")?
+                .join(if cfg!(windows) {
+                    "pbsgui-engine.exe"
+                } else {
+                    "pbsgui-engine"
+                });
+            let reply = pbsgui_ipc::provision_helper::invoke(
+                &executable,
+                &self.socket,
+                self.token
+                    .as_deref()
+                    .context("Application sign-in required")?,
+                &request,
+            )
+            .await?;
+            if emit {
+                self.display(&reply)?;
+            }
+            if let Reply::Error { message } = reply {
+                bail!("{}", safe(&message));
+            }
+            return Ok(reply);
+        }
         let streaming = matches!(
             request,
             Request::RunJob { .. }

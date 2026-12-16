@@ -15,6 +15,7 @@
     "generate_encryption_key", "import_encryption_key", "get_encryption_key", "clear_encryption_key",
     "get_notifications", "save_notifications", "get_metrics", "save_metrics", "test_notification",
     "list_users", "save_user", "delete_user", "change_password",
+    "sql_provision_preview", "sql_provision_apply", "check_sql_backup", "list_sql_pending",
   ]);
   let loginPending;
   let firstLogin;
@@ -127,6 +128,9 @@
       case "pbs_servers": return reply.servers;
       case "users": return reply.users;
       case "auth_user": return reply.user;
+      case "sql_provision_preview": return reply.view;
+      case "sql_provisioned": return reply;
+      case "sql_pending": return reply.operations;
       case "pbs_certificate_preview": return reply.certificate;
       case "pbs_browse": case "pbs_repository_parts": {
         const {reply: _tag, ...view} = reply;
@@ -151,8 +155,13 @@
     await ready;
     if (loginPending) await loginPending;
     if (native) {
-      if (COMMANDS.has(command) && !STREAMING.has(command)) return resultFor(await native.invoke("app_request",{request:requestFor(command,args)}));
-      return native.invoke(command,args);
+      try {
+        if (COMMANDS.has(command) && !STREAMING.has(command)) return resultFor(await native.invoke("app_request",{request:requestFor(command,args)}));
+        return await native.invoke(command,args);
+      } catch(error) {
+        if (/sign in|session expired|session is|account is unavailable/i.test(String(error))) showLogin();
+        throw error;
+      }
     }
     if (command.startsWith("pick_")) {
       return serverPath(command);

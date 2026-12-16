@@ -317,6 +317,9 @@ impl Store {
         })
     }
     pub fn setup_key(&self) -> anyhow::Result<String> {
+        if self.path == Self::machine().path {
+            crate::config::ensure_dirs()?;
+        }
         ensure!(!self.initialized()?, "Master administrator already exists");
         let file = self.path.with_file_name("bootstrap-key.txt");
         match std::fs::read_to_string(&file) {

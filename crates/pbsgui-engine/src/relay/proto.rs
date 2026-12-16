@@ -46,6 +46,18 @@ pub enum Frame {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ControlMsg {
+    /// Native staging is confined to a root configured locally on the agent.
+    Stage {
+        session_id: String,
+        action: StageAction,
+        file: String,
+    },
+    StageInfo {
+        sql_root: String,
+        free_bytes: u64,
+        bytes: u64,
+        sha256: String,
+    },
     // --- agent -> proxy, control connection ---
     /// First message after connecting: authenticate and describe the agent.
     Register {
@@ -105,6 +117,15 @@ pub enum ControlMsg {
         ok: bool,
         error: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageAction {
+    Prepare,
+    Info,
+    Read,
+    Remove,
 }
 
 /// Write one frame. Production code writes with the typed helpers below; this

@@ -259,7 +259,7 @@ function Remove-PBSGuiLocalInstallation {
             if ($account -notin @('LocalSystem','NT AUTHORITY\SYSTEM')) { throw "Cannot fully wipe credentials for custom service account $account. Run its credential cleanup under that identity first. No services stopped." }
         }
     }
-    $files=@('pbsgui.exe','pbsgui-engine.exe','pbsgui-engine-x86_64-pc-windows-msvc.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-PBSGui.ps1','Install-ServerCore.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1','Verify-WebViewInstaller.ps1','install-options.json','LICENSE','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md')
+    $files=@('pbsgui.exe','pbsgui-engine.exe','pbsgui-engine-x86_64-pc-windows-msvc.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-PBSGui.ps1','Install-ServerCore.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1','Verify-WebViewInstaller.ps1','install-options.json','LICENSE','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','New-PBSGuiSqlCredentialScript.ps1','sql-metadata/metadata-state.sql','sql-metadata/metadata-backup.sql','sql-metadata/metadata-topology.sql')
     if (-not $FromUninstaller) { $files+='uninstall.exe' }
     # Verify ALL targets before the first mutation. Install roots are not deleted
     # recursively; only the allowlisted application files are removed there.
@@ -291,6 +291,8 @@ function Remove-PBSGuiLocalInstallation {
             $target=Join-Path $directory $file
             if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop }
         }
+        $metadata=Join-Path $directory 'sql-metadata'
+        if ((Test-Path -LiteralPath $metadata) -and -not @(Get-ChildItem -LiteralPath $metadata -Force).Count) { Remove-Item -LiteralPath $metadata -Force }
         # The running NSIS uninstaller removes itself after this helper returns.
         if (-not @(Get-ChildItem -LiteralPath $directory -Force).Count) { Remove-Item -LiteralPath $directory -Force }
     }

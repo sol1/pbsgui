@@ -39,3 +39,19 @@ credentials. Preserve the engine's LocalSystem identity and existing data.
 Release qualification requires a real restricted-login SQL/PBS backup/restore
 test plus the specified failure, permission and compatibility scenarios.
 This queued capability does not change the earlier release scope.
+
+## Expedited cumulative Core 9 and verified Core 10
+
+The operator requested Core 6-9 and the additional agent-free Always On changes
+as one expedited build. Core 6 is already published. Core 9 includes Core 7 and
+Core 9 features cumulatively; no separate Core 8 feature scope was assigned.
+Standard tests, lint, scans and package validation are deferred for this exact
+Core 9 test tag. Core 10 restores all normal verification and fixes findings.
+Live SQL/PBS qualification requires explicitly designated disposable targets;
+publication of the expedited build is not a claim that qualification passed.
+
+For agent-free SQL Server 2019 deployments, allow one DB01 logical connection
+with reviewed replica endpoints and SQL-visible restricted UNC staging on DB01.
+DB02 requires no separate saved connection and no PBSGui/relay installation in
+this mode. Existing relay deployments gain locally confined native file transfer.
+See [SQL credentials](SQL-CREDENTIALS.md) and [accounts](LOCAL-ACCOUNTS.md).

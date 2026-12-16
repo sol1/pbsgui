@@ -1,7 +1,13 @@
 # Complete terminal interface
 
+
+Core 9: see [local accounts and role setup](LOCAL-ACCOUNTS.md) and
+[native SQL staging, restricted credentials and agent-free Always On](SQL-CREDENTIALS.md).
+Core 9 is an expedited test release; full standard verification is deferred to Core 10.
+
 `pbsgui-cli.exe` is a native console interface to the backup engine. It needs no
-browser, WebView2, web listener or web access key. It uses the same protected local
+browser, WebView2 or web listener. Application username/password is required.
+Initial master setup uses the access key; it never grants data access alone. It uses the same protected local
 named pipe as the desktop/web clients. Run it from an elevated console on the backup
 server; the engine service must be running. Jobs, connections, credentials and
 schedules are shared with the web and desktop interfaces.
@@ -270,3 +276,18 @@ including a guided job creation, streamed success/failure, interrupted replies,
 confirmation guards, secret inputs and once-only key export. They do not execute
 real backups, overwrite databases or change machine services. Validate those
 operations on the intended Windows Server Core/PBS/SQL environment before production.
+
+## Restricted SQL provisioning
+
+`sql credentials CONNECTION_ID` guides staging, selected databases, invoking-user
+SQL identity, optional temporary credentials, replica review and explicit apply.
+`sql credentials --plan plan.json [--provision temporary.json]` previews a typed
+SqlProvisionPlan. Add `--apply` and confirm (or `--yes`) only after reviewing.
+Temporary JSON files contain passwords: protect them, never commit them, and
+remove them after use. Omit --provision to try the invoking Windows identity.
+`sql pending` lists durable uploads; `sql readiness ID --database NAME` checks setup.
+`sql certificate HOST --port PORT` previews without submitting credentials.
+
+`restore sql` now requires `--restore-username`; add `--restore-windows` for a
+Windows account. Its separate temporary password is prompted or read from
+`--restore-password-file`. The saved backup login is never reused for restores.

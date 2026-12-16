@@ -55,6 +55,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Internal stdin/stdout provisioning helper, preserving the invoking OS identity.
+    SqlProvision {
+        #[arg(long,default_value=pbsgui_ipc::DEFAULT_SOCKET)]
+        socket: String,
+    },
     /// Run the engine in the foreground (for development).
     Serve {
         /// Socket base name the GUI connects to.
@@ -81,6 +86,13 @@ enum Command {
 
 #[derive(Subcommand)]
 enum RelayAction {
+    /// Configure this agent's protected native SQL staging folder locally.
+    Staging {
+        #[arg(long)]
+        directory: String,
+        #[arg(long, required = true)]
+        writer: Vec<String>,
+    },
     /// On the proxy: configure an agent name, generate its token, and print
     /// the matching `relay join` command for the SQL host.
     AddAgent { name: String },
@@ -122,6 +134,7 @@ async fn main() -> anyhow::Result<()> {
         apply_worker_limit();
     }
     match command {
+        Command::SqlProvision { socket } => sql::provision_cli::run(&socket).await,
         Command::Serve { socket } => {
             config::ensure_dirs()?;
             let store = Arc::new(JobStore::load());
@@ -131,6 +144,9 @@ async fn main() -> anyhow::Result<()> {
         Command::Service { action } => run_service(action),
         Command::PortAccess(options) => port_access::execute(options).await,
         Command::Relay { action } => match action {
+            RelayAction::Staging { directory, writer } => {
+                relay::staging::configure(directory, writer)
+            }
             RelayAction::AddAgent { name } => relay::setup::cli_add_agent(&name),
             RelayAction::Join {
                 proxy,

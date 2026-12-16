@@ -680,6 +680,10 @@
         <p class="help muted">Restoring to a different server relocates the database files to
           that server's default data and log folders. The connection must be a sysadmin.</p>
         <div class="actions">
+          <p>Restores require separate temporary elevated SQL credentials. The backup login is never reused. Browser restores require HTTPS.</p>
+          <label>Authentication<select id="rtarget-auth"><option value="sql_login">SQL administrator</option><option value="windows_account">Windows administrator</option></select></label>
+          <label>Temporary administrator username<input id="rtarget-user" autocomplete="off" /></label>
+          <label>Temporary administrator password<input id="rtarget-pass" type="password" autocomplete="off" /></label>
           <button id="rtarget-ok" class="primary" type="button">Restore</button>
           <button id="rtarget-cancel" type="button">Cancel</button>
         </div>
@@ -719,6 +723,7 @@
     </div>
     <script src="transport.js"></script>
       <script src="accounts.js"></script>
+    <script src="sql-native.js"></script>
     <script src="main.js"></script>
   </body>
 </html>

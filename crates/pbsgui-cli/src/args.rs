@@ -37,6 +37,8 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Print/create the initial key locally, only before master creation.
+    BootstrapKey,
     Users {
         #[command(subcommand)]
         action: Users,
@@ -213,6 +215,24 @@ pub enum Pbs {
 
 #[derive(Subcommand)]
 pub enum Sql {
+    /// Guided restricted credentials; --plan supplies a SqlProvisionPlan JSON instead.
+    Credentials {
+        id: Option<String>,
+        #[arg(long)]
+        plan: Option<PathBuf>,
+        /// Temporary SqlTemporaryCredentials JSON; omit to try the invoking Windows user.
+        #[arg(long)]
+        provision: Option<PathBuf>,
+        /// Apply after displaying and confirming the current preview.
+        #[arg(long)]
+        apply: bool,
+    },
+    Pending,
+    Readiness {
+        id: String,
+        #[arg(long = "database")]
+        databases: Vec<String>,
+    },
     /// Preview the SQL TLS certificate without authenticating.
     Certificate {
         server: String,
@@ -309,6 +329,12 @@ pub enum Restore {
     Sql {
         job: String,
         database: String,
+        #[arg(long)]
+        restore_username: String,
+        #[arg(long)]
+        restore_password_file: Option<PathBuf>,
+        #[arg(long)]
+        restore_windows: bool,
         #[arg(long)]
         target_database: String,
         #[arg(long)]

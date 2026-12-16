@@ -115,10 +115,10 @@ Write-Output 'PBSGui firewall rule ready: TCP @@PORT@@ (Domain/Private, any remo
 "#.replace("@@NAME@@", &rule.name).replace("@@GROUP@@", &rule.group).replace("@@PORT@@", &rule.port.to_string())
 }
 
-struct Execution {
-    success: bool,
-    stdout: String,
-    stderr: String,
+pub(crate) struct Execution {
+    pub(crate) success: bool,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 async fn perform<F, Fut>(action: Action, rule: &Rule, run: F) -> anyhow::Result<String>
@@ -183,7 +183,7 @@ pub async fn execute(options: Options) -> anyhow::Result<()> {
 }
 
 #[cfg(windows)]
-async fn powershell(script: String) -> anyhow::Result<Execution> {
+pub(crate) async fn powershell(script: String) -> anyhow::Result<Execution> {
     use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
     let mut directory = vec![0u16; 32768];
     // SAFETY: the API receives a live writable UTF-16 buffer and its exact length.

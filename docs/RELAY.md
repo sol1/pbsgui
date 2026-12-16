@@ -1,5 +1,10 @@
 # Relay mode
 
+
+Core 9: see [local accounts and role setup](LOCAL-ACCOUNTS.md) and
+[native SQL staging, restricted credentials and agent-free Always On](SQL-CREDENTIALS.md).
+Core 9 is an expedited test release; full standard verification is deferred to Core 10.
+
 Relay mode backs up a SQL Server without running the backup CPU on it. A thin
 agent on the SQL Server host runs only the backup device. It streams the raw
 backup over an encrypted link to a proxy machine. The proxy does the chunking,

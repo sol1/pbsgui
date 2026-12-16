@@ -50,8 +50,11 @@ async fn app_auth(request: Request) -> Result<serde_json::Value, String> {
         r @ (Request::AuthWhoami | Request::AuthLogout) => authorize_request(r)?,
         _ => return Err("Unsupported authentication operation".into()),
     };
-    let reply = request_raw(request)
-        .await?
+    let result = request_raw(request).await;
+    if logout {
+        *APP_SESSION.lock().unwrap() = None;
+    }
+    let reply = result?
         .into_iter()
         .last()
         .ok_or("Engine returned no reply")?;
@@ -76,6 +79,33 @@ async fn app_auth(request: Request) -> Result<serde_json::Value, String> {
 }
 #[tauri::command]
 async fn app_request(request: Request) -> Result<serde_json::Value, String> {
+    if matches!(
+        &request,
+        Request::SqlProvisionPreview { .. } | Request::SqlProvisionApply { .. }
+    ) {
+        let token = APP_SESSION
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or("Application sign-in required")?;
+        let executable = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .parent()
+            .ok_or("Application has no parent")?
+            .join(if cfg!(windows) {
+                "pbsgui-engine.exe"
+            } else {
+                "pbsgui-engine"
+            });
+        let reply =
+            pbsgui_ipc::provision_helper::invoke(&executable, DEFAULT_SOCKET, &token, &request)
+                .await
+                .map_err(|e| e.to_string())?;
+        if let Reply::Error { message } = &reply {
+            return Err(message.clone());
+        }
+        return serde_json::to_value(reply).map_err(|e| e.to_string());
+    }
     let replies = request_raw(authorize_request(request)?).await?;
     serde_json::to_value(replies.last().ok_or("Engine returned no reply")?)
         .map_err(|e| e.to_string())
@@ -640,11 +670,13 @@ async fn restore_sql(
     target_database: String,
     point: SqlRestorePoint,
     target_connection_id: Option<String>,
+    restore_credentials: Option<pbsgui_ipc::SqlTemporaryCredentials>,
     on_event: Channel<Reply>,
 ) -> Result<(), String> {
     ensure_engine().await?;
     let name = pbsgui_ipc::socket_name(DEFAULT_SOCKET).map_err(|e| e.to_string())?;
     let request = Request::RestoreSql {
+        restore_credentials,
         job_id,
         database,
         target_database,

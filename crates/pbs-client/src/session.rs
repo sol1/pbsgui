@@ -1162,7 +1162,12 @@ pub async fn backup_dynamic_reader<R: std::io::Read + Send + 'static>(
     if let Some(rx) = catalog {
         // The blob may be produced after the stream (e.g. SQL metadata known only
         // once BACKUP yields); a dropped sender just means no extra blob.
-        if let Ok((name, content)) = rx.await {
+        {
+            let (name, content) = rx.await.map_err(|_| {
+                PbsError::Protocol(
+                    "Required snapshot metadata was not produced; refusing finalization".into(),
+                )
+            })?;
             let catalog_blob = match (&crypt, compress) {
                 (Some(c), true) => c.encrypt_compressed_blob(&content)?,
                 (Some(c), false) => c.encrypt_blob(&content)?,

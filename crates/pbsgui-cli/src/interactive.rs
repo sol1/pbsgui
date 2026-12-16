@@ -634,6 +634,8 @@ pub(crate) async fn pbs(client: &Client, existing: Option<PbsServer>) -> anyhow:
 pub(crate) async fn sql(client: &Client, existing: Option<SqlConnection>) -> anyhow::Result<()> {
     let is_new = existing.is_none();
     let mut c = existing.unwrap_or_else(|| SqlConnection {
+        staging: None,
+        replicas: Vec::new(),
         id: uuid::Uuid::new_v4().to_string(),
         name: String::new(),
         server: String::new(),
@@ -716,6 +718,9 @@ pub(crate) async fn sql(client: &Client, existing: Option<SqlConnection>) -> any
         c.relay_agent.as_deref().unwrap_or(""),
     )?;
     c.relay_agent = if relay.is_empty() { None } else { Some(relay) };
+    if yes("Configure native backup staging?", c.staging.is_some())? {
+        c.staging = Some(staging(c.staging.take())?);
+    }
     if confirm("Save SQL connection?")? {
         client
             .execute(Request::SaveSqlConnection {
@@ -725,6 +730,205 @@ pub(crate) async fn sql(client: &Client, existing: Option<SqlConnection>) -> any
             .await?;
     }
     Ok(())
+}
+
+fn staging(existing: Option<SqlStaging>) -> anyhow::Result<SqlStaging> {
+    let old = existing.unwrap_or(SqlStaging {
+        sql_path: String::new(),
+        read_path: String::new(),
+        databases: vec![],
+        log_backups: true,
+        follow_primary: true,
+        writer_identities: vec![],
+    });
+    println!("Agent-free remote SQL needs a UNC SQL-visible path on this engine host. Relay connections use the root configured locally by relay staging.");
+    Ok(SqlStaging {
+        sql_path: required(
+            "SQL-visible staging folder (e.g. \\\\DB01\\PBSGuiSqlStaging$)",
+            &old.sql_path,
+        )?,
+        read_path: required(
+            "Engine-readable staging folder (e.g. C:\\PBSGuiSqlStaging)",
+            &old.read_path,
+        )?,
+        writer_identities: lines(
+            "SQL service/domain computer identities allowed to write",
+            &old.writer_identities,
+        )?,
+        databases: lines("Selected backup databases", &old.databases)?,
+        log_backups: yes("Grant transaction-log backup capability?", old.log_backups)?,
+        follow_primary: yes(
+            "Follow current primary / eligible backup replica?",
+            old.follow_primary,
+        )?,
+    })
+}
+fn temporary_sql() -> anyhow::Result<SqlTemporaryCredentials> {
+    let windows = yes(
+        "Use temporary Windows administrator credentials (no = SQL login)?",
+        false,
+    )?;
+    let username = required("Temporary administrator username", "")?;
+    let password = hidden("Temporary administrator password")?.context("Password required")?;
+    Ok(SqlTemporaryCredentials {
+        auth: if windows {
+            SqlAuth::WindowsAccount { username }
+        } else {
+            SqlAuth::SqlLogin { username }
+        },
+        password: Some(password),
+    })
+}
+async fn review_replica(client: &Client, mut replica: SqlReplica) -> anyhow::Result<SqlReplica> {
+    replica.server = required("Replica server", &replica.server)?;
+    replica.port = Some(number(
+        "Replica TCP port",
+        u64::from(replica.port.unwrap_or(1433)),
+        1,
+        65535,
+    )? as u16);
+    let relay = ask(
+        "Replica relay agent (blank for agent-free UNC)",
+        replica.relay_agent.as_deref().unwrap_or(""),
+    )?;
+    replica.relay_agent = if relay.is_empty() { None } else { Some(relay) };
+    if yes(
+        "Preview and accept a certificate even if invalid?",
+        replica.trust_server_certificate.is_some(),
+    )? {
+        let Reply::SqlCertificatePreview { certificate } = client
+            .query(Request::PreviewSqlCertificate {
+                server: replica.server.clone(),
+                port: replica.port,
+            })
+            .await?
+        else {
+            bail!("Certificate unavailable")
+        };
+        document(&certificate, false)?;
+        anyhow::ensure!(
+            confirm("Accept this exact certificate without CA/name/date validation?")?,
+            "Certificate was not accepted"
+        );
+        replica.trust_server_certificate = Some(SqlCertificateTrust {
+            sha256: certificate.sha256,
+        });
+    } else {
+        replica.trust_server_certificate = None;
+    }
+    Ok(replica)
+}
+pub(crate) async fn sql_credentials(client: &Client, id: Option<String>) -> anyhow::Result<()> {
+    let connection = if let Some(id) = id {
+        get_sql(client, &id).await?
+    } else {
+        let Reply::SqlConnections { connections } =
+            client.query(Request::ListSqlConnections).await?
+        else {
+            bail!("No connections")
+        };
+        let rows = connections
+            .into_iter()
+            .map(|c| (c.id, c.name))
+            .collect::<Vec<_>>();
+        get_sql(client, &select("SQL connection", &rows, "")?).await?
+    };
+    let mut connection = connection;
+    connection.staging = Some(staging(connection.staging.take())?);
+    let login_name = required("New backup login", "pbsBackupUser")?;
+    let windows = yes(
+        "Map an existing dedicated Windows runtime account instead of generating a SQL login?",
+        false,
+    )?;
+    let windows_account = if windows {
+        Some(required("Existing dedicated Windows account", "")?)
+    } else {
+        None
+    };
+    let windows_password = if windows {
+        Some(hidden("Dedicated Windows runtime password")?.context("Runtime password required")?)
+    } else {
+        None
+    };
+    let stage = connection.staging.as_ref().unwrap();
+    let mut plan = SqlProvisionPlan {
+        connection: connection.clone(),
+        login_name,
+        windows_account,
+        windows_password,
+        windows_integrated: false,
+        databases: stage.databases.clone(),
+        log_backups: stage.log_backups,
+    };
+    let mut provision = SqlTemporaryCredentials {
+        auth: SqlAuth::Integrated,
+        password: None,
+    };
+    println!("Trying the actual invoking Windows user; this is not the engine service identity.");
+    loop {
+        let reply = client
+            .query(Request::SqlProvisionPreview {
+                plan: plan.clone(),
+                provision: provision.clone(),
+            })
+            .await;
+        let view = match reply {
+            Ok(Reply::SqlProvisionPreview { view }) => view,
+            Ok(_) => bail!("SQL provisioning preview unavailable"),
+            Err(e) => {
+                println!("{}", safe(&e.to_string()));
+                if !confirm("Try separate temporary administrator credentials?")? {
+                    return Err(e);
+                }
+                provision = temporary_sql()?;
+                continue;
+            }
+        };
+        document(&view, false)?;
+        if let Some(script) = view["staging_commands"].as_str() {
+            println!("\n{script}");
+        }
+        let missing: Vec<SqlReplica> = serde_json::from_value(view["unreviewed_replicas"].clone())?;
+        if !missing.is_empty() {
+            println!("Review all discovered endpoints within this single saved connection.");
+            for replica in missing {
+                plan.connection
+                    .replicas
+                    .push(review_replica(client, replica).await?);
+            }
+            continue;
+        }
+        if plan.databases.is_empty() {
+            plan.databases = lines(
+                "Choose databases from the displayed available_databases",
+                &[],
+            )?;
+            anyhow::ensure!(!plan.databases.is_empty(), "Select a database");
+            plan.connection.staging.as_mut().unwrap().databases = plan.databases.clone();
+            continue;
+        }
+        if view["can_apply"] != true {
+            if confirm("Retry using temporary SQL or Windows administrator credentials?")? {
+                provision = temporary_sql()?;
+                continue;
+            }
+            bail!("Setup not applied. Resolve permission/login/mixed-mode conflicts using the preview and offline instructions.");
+        }
+        if confirm("Create this new scoped account and apply only the previewed grants?")? {
+            client
+                .execute(Request::SqlProvisionApply {
+                    plan,
+                    provision,
+                    preview_token: view["preview_token"]
+                        .as_str()
+                        .context("No preview token")?
+                        .into(),
+                    confirmed: true,
+                })
+                .await?;
+        }
+        return Ok(());
+    }
 }
 
 pub(crate) async fn notifications(client: &Client) -> anyhow::Result<()> {
@@ -910,6 +1114,21 @@ async fn restore(client: &Client) -> anyhow::Result<()> {
                 let target_connection =
                     ask("Target SQL connection id (blank original instance)", "")?;
                 Request::RestoreSql {
+                    restore_credentials: Some(pbsgui_ipc::SqlTemporaryCredentials {
+                        auth: if yes("Use a Windows restore account?", false)? {
+                            SqlAuth::WindowsAccount {
+                                username: required("Temporary elevated SQL restore username", "")?,
+                            }
+                        } else {
+                            SqlAuth::SqlLogin {
+                                username: required("Temporary elevated SQL restore username", "")?,
+                            }
+                        },
+                        password: Some(
+                            crate::hidden("Temporary elevated SQL restore password")?
+                                .context("Restore password is required")?,
+                        ),
+                    }),
                     job_id,
                     database,
                     target_database,
@@ -1109,7 +1328,7 @@ async fn pbs_menu(client: &Client) -> anyhow::Result<()> {
 }
 
 async fn sql_menu(client: &Client) -> anyhow::Result<()> {
-    println!("1 List  2 Add  3 Edit  4 Probe databases  5 Readiness checks  6 Discover instances  7 Delete  0 Back");
+    println!("1 List  2 Add  3 Edit  4 Probe databases  5 Readiness checks  6 Discover instances  7 Delete  8 Create required credentials  9 Pending uploads  0 Back");
     let action = ask("SQL action", "0")?;
     match action.as_str() {
         "0" => return Ok(()),
@@ -1118,6 +1337,11 @@ async fn sql_menu(client: &Client) -> anyhow::Result<()> {
             return Ok(());
         }
         "2" => return sql(client, None).await,
+        "8" => return sql_credentials(client, None).await,
+        "9" => {
+            client.execute(Request::ListSqlPending).await?;
+            return Ok(());
+        }
         "6" => {
             let include_network = yes("Include network discovery?", false)?;
             let targets = if include_network {

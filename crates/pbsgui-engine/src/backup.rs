@@ -61,7 +61,7 @@ pub(crate) fn progress_reporter(
 /// Send a phase status line to the live stream and record it as the job's latest
 /// progress, so a freshly opened GUI sees the current phase (e.g. the long initial
 /// read of a large database) even for a run the scheduler started.
-async fn report_phase(events: &Sender<Reply>, job_id: &str, message: String) {
+pub(crate) async fn report_phase(events: &Sender<Reply>, job_id: &str, message: String) {
     set_run_status(job_id, 0.0, &message);
     let _ = events
         .send(Reply::Progress {
@@ -516,7 +516,7 @@ async fn do_backup(
                 ..
             },
             JobDestination::Folder { path },
-        ) => backup_sql_to_folder(connection_id, databases, path, events)
+        ) => backup_sql_to_folder(connection_id, databases, path, &job.id, events, cancel)
             .await
             .map(|(m, st)| (m, st, false)),
         (JobSource::Files { .. }, JobDestination::Folder { .. }) => {
@@ -779,379 +779,51 @@ async fn backup_sql_to_pbs(
     events: &Sender<Reply>,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Outcome> {
-    use crate::sql::plan::{self, Action, Role};
-    if databases.is_empty() {
-        anyhow::bail!("no databases selected");
-    }
-    let (conn, password) = sql_conn_and_password(connection_id)?;
-
-    // Reflect the connect phase in the status rather than leaving it on the
-    // generic "starting..." while the SQL handshake and readiness queries run.
-    report_phase(events, job_id, "connecting to SQL Server...".to_string()).await;
-
-    // One connection to ask SQL whether this replica should back up each database
-    // (Always On preferred-replica gating; standalone databases always proceed).
-    // For a Failover Cluster Instance, failing to reach it locally means it is
-    // active on another node, so skip rather than fail.
-    let mut gate = match crate::sql::probe::connect(
-        &conn.server,
-        conn.port,
-        &conn.auth,
-        password.as_deref(),
-        conn.trust_server_certificate.as_ref(),
+    crate::sql::native::backup_job(
+        connection_id,
+        databases,
+        plan,
+        run,
+        Some(server_id),
+        backup_id,
+        job_id,
+        None,
+        crypt,
+        compress,
+        events,
+        cancel,
     )
     .await
-    {
-        Ok(client) => client,
-        Err(e) if conn.failover_cluster => {
-            let _ = events
-                .send(Reply::Log {
-                    line: format!(
-                        "the failover cluster instance is not active on this node; skipping ({e:#})"
-                    ),
-                })
-                .await;
-            return Ok((
-                "skipped: the failover cluster instance is not active on this node".to_string(),
-                None,
-                false,
-            ));
-        }
-        Err(e) => return Err(e),
-    };
-
-    let (mut chunks, mut uploaded, mut reused, mut bytes) = (0u64, 0u64, 0u64, 0u64);
-    let (mut uploaded_bytes, mut stored_bytes) = (0u64, 0u64);
-    let mut backed_up = 0u32;
-    // Per-database outcomes: one database's failure must not abandon the rest of
-    // the job, a skip (not this replica's turn, SIMPLE recovery) is expected, and
-    // a warning is a skip someone should look at. Collect all three so the
-    // summary shows exactly what happened.
-    let mut skipped: Vec<String> = Vec::new();
-    let mut warned: Vec<String> = Vec::new();
-    let mut failed: Vec<String> = Vec::new();
-    // Whether this job has a full from this machine; until it does, a log run on
-    // a primary or standalone instance takes a full first.
-    let mut local_full = crate::sqlsched::last_full(job_id).is_some();
-    for db in databases {
-        // What this replica does with the database on this run (see sql::plan
-        // for the Always On rules).
-        let state = match crate::sql::probe::db_state(&mut gate, db).await {
-            Ok(state) => state,
-            Err(e) => {
-                let reason = format!("[{db}]: {e:#}");
-                let _ = events
-                    .send(Reply::Log {
-                        line: format!("backup FAILED for {reason}"),
-                    })
-                    .await;
-                failed.push(reason);
-                continue;
-            }
-        };
-        let (backup_type, db_copy_only) = match plan::decide(plan, run, &state, local_full) {
-            Action::Skip(why) => {
-                let reason = format!("[{db}]: {why}");
-                let _ = events
-                    .send(Reply::Log {
-                        line: format!("skipping {reason}"),
-                    })
-                    .await;
-                skipped.push(reason);
-                continue;
-            }
-            Action::Backup {
-                kind,
-                copy_only,
-                note,
-            } => {
-                if let Some(note) = note {
-                    let _ = events
-                        .send(Reply::Log {
-                            line: format!("[{db}]: {note}"),
-                        })
-                        .await;
-                }
-                if copy_only
-                    && state.role == Role::Secondary
-                    && plan != plan::PlanKind::SecondaryCopy
-                {
-                    let _ = events
-                        .send(Reply::Log {
-                            line: format!(
-                                "[{db}] is an Always On secondary; using a copy-only full"
-                            ),
-                        })
-                        .await;
-                }
-                (kind, copy_only)
-            }
-        };
-        let (group, archive) = sql_group_and_archive(backup_id, db, backup_type);
-        // PBS only allows the backup types vm/ct/host; SQL backups use "host"
-        // and stay distinct by their per-database group id (log backups get a
-        // separate `-log` group so they do not mix with the fulls).
-        let params = match pbs_session_params(server_id, &group, "host", unix_now()) {
-            Ok(p) => p,
-            Err(e) => {
-                let reason = format!("[{db}]: {e:#}");
-                let _ = events
-                    .send(Reply::Log {
-                        line: format!("backup FAILED for {reason}"),
-                    })
-                    .await;
-                failed.push(reason);
-                continue;
-            }
-        };
-        let _ = events
-            .send(Reply::Log {
-                line: format!("backing up [{db}] to PBS (group {group})"),
-            })
-            .await;
-        // Estimate the database's data size up front so progress can show a
-        // percentage; a streamed VDI backup has no known total otherwise. The
-        // backup stream is roughly the used portion, so this is approximate.
-        let total_estimate = crate::sql::probe::data_size_bytes(&mut gate, db)
-            .await
-            .unwrap_or(0);
-        // A large database can read for minutes before the first bytes reach PBS
-        // (SQL Server checkpoints and scans the data files first), so show the read
-        // phase up front instead of sitting on the generic "starting...". Real
-        // byte-progress takes over as soon as chunks start streaming.
-        report_phase(events, job_id, format!("reading [{db}] from SQL Server...")).await;
-        // A relay-bound connection streams the VDI bytes from the thin agent on
-        // the SQL host and does the heavy work here; a local connection runs the
-        // device loop in-process. Same statements, gating, and PBS layout.
-        let backup_result = match &conn.relay_agent {
-            Some(agent) => {
-                crate::relay::backup::backup_database_to_pbs(
-                    agent,
-                    &conn.server,
-                    conn.port,
-                    &conn.auth,
-                    password.as_deref(),
-                    conn.trust_server_certificate.as_ref(),
-                    db,
-                    &params,
-                    &archive,
-                    crypt.clone(),
-                    compress,
-                    total_estimate,
-                    progress_reporter(events.clone(), job_id.to_string()),
-                    cancel.clone(),
-                    backup_type,
-                    db_copy_only,
-                )
-                .await
-            }
-            None => {
-                crate::sql::vdi::backup_database_to_pbs(
-                    &conn.server,
-                    conn.port,
-                    &conn.auth,
-                    password.as_deref(),
-                    conn.trust_server_certificate.as_ref(),
-                    db,
-                    &params,
-                    &archive,
-                    crypt.clone(),
-                    compress,
-                    total_estimate,
-                    progress_reporter(events.clone(), job_id.to_string()),
-                    cancel.clone(),
-                    backup_type,
-                    db_copy_only,
-                )
-                .await
-            }
-        };
-        let stats = match backup_result {
-            Ok(stats) => stats,
-            Err(e) => {
-                // This database failed; the others still run. Successful
-                // databases stay committed.
-                let message = format!("{e:#}");
-                if backup_type == SqlBackupType::Log && plan::is_no_chain_error(&message) {
-                    // A secondary cannot start the chain; the primary's next run
-                    // does. Elsewhere it was not there a moment ago; the next run
-                    // takes a full.
-                    let why = if state.role == Role::Secondary {
-                        plan::NO_CHAIN_ON_SECONDARY
-                    } else {
-                        "no full backup starts the log chain; the next run takes a full backup"
-                    };
-                    // A secondary waits for the primary to start the chain. If
-                    // that has not happened within the hour, something is wrong
-                    // (no pbsgui or no job on the primary): fail so it is seen.
-                    let since = crate::sqlsched::note_no_chain(job_id, db, unix_now());
-                    if unix_now() - since >= NO_CHAIN_ESCALATE_SECS {
-                        let reason = format!(
-                            "[{db}]: log backups have found no full backup to start the log \
-                             chain for over an hour. Check that pbsgui runs this job on the \
-                             primary replica (see docs/ALWAYS-ON.md)"
-                        );
-                        let _ = events
-                            .send(Reply::Log {
-                                line: format!("backup FAILED for {reason}"),
-                            })
-                            .await;
-                        failed.push(reason);
-                        continue;
-                    }
-                    let reason = format!("[{db}]: {why}");
-                    let _ = events
-                        .send(Reply::Log {
-                            line: format!("warning: log backup not possible for {reason}"),
-                        })
-                        .await;
-                    warned.push(reason);
-                    continue;
-                }
-                let reason = format!("[{db}]: {message}");
-                let _ = events
-                    .send(Reply::Log {
-                        line: format!("backup FAILED for {reason}"),
-                    })
-                    .await;
-                failed.push(reason);
-                continue;
-            }
-        };
-        crate::sqlsched::clear_no_chain(job_id, db);
-        // A full taken in place of a log backup is this job's full here: record
-        // it so later log runs back up the log instead of repeating the full.
-        if run_is_log_but_full(run, backup_type) {
-            crate::sqlsched::record_full(job_id, unix_now());
-            local_full = true;
-        }
-        chunks += stats.chunks;
-        uploaded += stats.uploaded;
-        reused += stats.reused;
-        bytes += stats.bytes;
-        uploaded_bytes += stats.uploaded_bytes;
-        stored_bytes += stats.stored_bytes;
-        backed_up += 1;
-    }
-
-    // Any real failure fails the run so notifications fire and a growing-log risk
-    // is visible - but the databases that succeeded are already committed to PBS.
-    if !failed.is_empty() {
-        let prefix = if backed_up > 0 {
-            format!("backed up {backed_up}, but ")
-        } else {
-            String::new()
-        };
-        anyhow::bail!(
-            "{prefix}{} database(s) failed: {}",
-            failed.len(),
-            failed.join("; ")
-        );
-    }
-    // Nothing failed and nothing ran: everything was skipped (not the preferred
-    // replica, or SIMPLE-recovery logs). Report a no-op, not a backup.
-    if backed_up == 0 {
-        let mut reasons = warned.clone();
-        reasons.extend(skipped.iter().cloned());
-        let reason = if reasons.is_empty() {
-            "no databases selected".to_string()
-        } else {
-            reasons.join("; ")
-        };
-        return Ok((format!("skipped: {reason}"), None, !warned.is_empty()));
-    }
-
-    let mut summary = format!(
-        "backed up {backed_up} database(s) to PBS: {}, {chunks} chunks, {uploaded} uploaded, {reused} reused",
-        human_bytes(bytes)
-    );
-    if stored_bytes > 0 {
-        let _ = write!(summary, ", {} stored", human_bytes(stored_bytes));
-    }
-    if !warned.is_empty() {
-        let _ = write!(
-            summary,
-            "; {} warning(s): {}",
-            warned.len(),
-            warned.join("; ")
-        );
-    }
-    if !skipped.is_empty() {
-        let _ = write!(
-            summary,
-            "; skipped {}: {}",
-            skipped.len(),
-            skipped.join(", ")
-        );
-    }
-    // Return the aggregated stats so the run reports "ok" (not "no-change", which
-    // only the change-detection skip should give) and notifications carry metrics.
-    let stats = BackupStats {
-        chunks,
-        reused,
-        uploaded,
-        bytes,
-        uploaded_bytes,
-        stored_bytes,
-        csum: [0u8; 32],
-    };
-    Ok((summary, Some(stats), !warned.is_empty()))
 }
 
 async fn backup_sql_to_folder(
     connection_id: &str,
     databases: &[String],
     path: &str,
+    job_id: &str,
     events: &Sender<Reply>,
+    cancel: &CancellationToken,
 ) -> anyhow::Result<(String, Option<BackupStats>)> {
-    // Folder backups are always full native `.bak` files.
-    if databases.is_empty() {
-        anyhow::bail!("no databases selected");
-    }
-    let (conn, password) = sql_conn_and_password(connection_id)?;
-
-    let mut total: u64 = 0;
-    for db in databases {
-        let out = std::path::Path::new(path)
-            .join(format!("{}-{}.bak", sanitize(db), unix_now()))
-            .display()
-            .to_string();
-        let _ = events
-            .send(Reply::Log {
-                line: format!("backing up [{db}] to {out}"),
-            })
-            .await;
-        total += crate::sql::vdi::backup_database_to_file(
-            &conn.server,
-            conn.port,
-            &conn.auth,
-            password.as_deref(),
-            conn.trust_server_certificate.as_ref(),
-            db,
-            &out,
-        )
-        .await?;
-    }
-
-    let summary = format!(
-        "backed up {} database(s) to {path}: {}",
-        databases.len(),
-        human_bytes(total)
-    );
-    let stats = BackupStats {
-        chunks: 0,
-        reused: 0,
-        uploaded: 0,
-        bytes: total,
-        uploaded_bytes: 0,
-        stored_bytes: 0,
-        csum: [0u8; 32],
-    };
-    Ok((summary, Some(stats)))
+    let (message, stats, _) = crate::sql::native::backup_job(
+        connection_id,
+        databases,
+        crate::sql::plan::PlanKind::RestorePoints,
+        SqlRun::Full,
+        None,
+        "folder",
+        job_id,
+        Some(path),
+        None,
+        false,
+        events,
+        cancel,
+    )
+    .await?;
+    Ok((message, stats))
 }
 
 /// Resolve a saved PBS server into session parameters for one snapshot group.
-fn pbs_session_params(
+pub(crate) fn pbs_session_params(
     server_id: &str,
     group: &str,
     backup_type: &str,
@@ -1280,7 +952,7 @@ pub fn validate_pbs_groups(job: &Job, existing: &[Job]) -> anyhow::Result<()> {
 }
 
 /// PBS-safe slug for snapshot groups and archive names.
-fn sanitize(value: &str) -> String {
+pub(crate) fn sanitize(value: &str) -> String {
     value
         .chars()
         .map(|c| {

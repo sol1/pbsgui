@@ -100,6 +100,15 @@ fn configured_router(config: Config, settings: Option<crate::settings::Context>)
             }),
         )
         .route(
+            "/sql-native.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../../ui/sql-native.js"),
+                )
+            }),
+        )
+        .route(
             "/accounts.js",
             get(|| async {
                 asset(
@@ -429,6 +438,16 @@ async fn engine_request(
     headers: HeaderMap,
     Json(request): Json<EngineRequest>,
 ) -> Response {
+    if !app.config.enforce_tls
+        && matches!(
+            &request,
+            EngineRequest::SqlProvisionPreview { .. }
+                | EngineRequest::SqlProvisionApply { .. }
+                | EngineRequest::RestoreSql { .. }
+        )
+    {
+        return error(StatusCode::FORBIDDEN,"Temporary SQL provisioning/restore credentials require HTTPS. Enable TLS using the automatic machine certificate, or use local desktop/CLI setup.");
+    }
     let Some(token) = engine_token(&app, &headers) else {
         return error(StatusCode::UNAUTHORIZED, "Sign in");
     };

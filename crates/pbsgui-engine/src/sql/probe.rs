@@ -92,11 +92,18 @@ async fn identity(client: &mut SqlClient) -> anyhow::Result<Identity> {
 }
 
 async fn databases(client: &mut SqlClient) -> anyhow::Result<Vec<SqlDatabase>> {
-    let rows = client
-        .simple_query(DATABASES_SQL)
-        .await?
-        .into_first_result()
-        .await?;
+    let first = async {
+        client
+            .simple_query(DATABASES_SQL)
+            .await?
+            .into_first_result()
+            .await
+    }
+    .await;
+    let rows = match first {
+        Ok(rows) => rows,
+        Err(_) => client.simple_query("SELECT d.name,d.recovery_model_desc,d.state_desc,d.log_reuse_wait_desc,CASE WHEN d.replica_id IS NULL THEN 0 ELSE 1 END,CAST(NULL AS int),CASE WHEN d.database_id<=4 THEN 1 ELSE 0 END FROM sys.databases d WHERE d.database_id<>2 AND HAS_PERMS_BY_NAME(d.name,'DATABASE','BACKUP DATABASE')=1 ORDER BY d.name").await?.into_first_result().await?,
+    };
     Ok(rows
         .into_iter()
         .map(|row| {
