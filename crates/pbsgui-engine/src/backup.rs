@@ -9,8 +9,7 @@ use std::time::{Duration, Instant};
 use pbs_client::session::{backup_dynamic_reader, BackupStats, SessionParams};
 use pbs_client::{BackupProgress, CryptConfig, Repository};
 use pbsgui_ipc::{
-    FileInfo, Job, JobDestination, JobSource, Reply, RunningJob, SqlAuth, SqlBackupType,
-    SqlProtection,
+    FileInfo, Job, JobDestination, JobSource, Reply, RunningJob, SqlBackupType, SqlProtection,
 };
 use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
@@ -120,14 +119,6 @@ pub(crate) fn human_bytes(n: u64) -> String {
 pub enum SqlRun {
     Full,
     Log,
-}
-
-/// How long a secondary's log backups may find no chain before the run fails.
-const NO_CHAIN_ESCALATE_SECS: i64 = 3600;
-
-/// A log run that took a full backup instead (see [`crate::sql::plan`]).
-fn run_is_log_but_full(run: SqlRun, taken: SqlBackupType) -> bool {
-    matches!(run, SqlRun::Log) && taken == SqlBackupType::Full
 }
 
 /// The protection plan as the per-database rules see it (see
@@ -843,20 +834,6 @@ pub(crate) fn pbs_session_params(
         group,
         backup_time,
     )?)
-}
-
-/// Resolve a saved SQL connection and its password (none for integrated auth).
-fn sql_conn_and_password(
-    connection_id: &str,
-) -> anyhow::Result<(pbsgui_ipc::SqlConnection, Option<String>)> {
-    let conn = connstore::sql_connections()
-        .get(connection_id)
-        .ok_or_else(|| anyhow::anyhow!("no such SQL connection"))?;
-    let password = match conn.auth {
-        SqlAuth::Integrated => None,
-        _ => secrets::get(&connstore::sql_secret_key(connection_id))?,
-    };
-    Ok((conn, password))
 }
 
 /// The PBS snapshot group and archive name for a database in a SQL job. Kept in

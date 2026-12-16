@@ -7,6 +7,23 @@ use pbsgui_ipc::{Job, JobDestination, JobSource, Reply, Request, Schedule};
 
 async fn demo_handler(request: Request, mut responder: Responder) {
     match request {
+        Request::AuthStatus
+        | Request::AuthUnlock { .. }
+        | Request::AuthLogin { .. }
+        | Request::AuthBootstrap { .. }
+        | Request::Authenticated { .. }
+        | Request::AuthWhoami
+        | Request::AuthLogout
+        | Request::ListUsers
+        | Request::SaveUser { .. }
+        | Request::DeleteUser { .. }
+        | Request::ChangePassword { .. }
+        | Request::SqlProvisionPreview { .. }
+        | Request::SqlProvisionApply { .. }
+        | Request::CheckSqlBackup { .. }
+        | Request::ListSqlPending => {
+            responder.send(&Reply::Error{message:"Transport-only fixture: authentication/native SQL uses engine-boundary tests".into()}).await.unwrap();
+        }
         Request::Ping => {
             let _ = responder.send(&Reply::Pong).await;
         }

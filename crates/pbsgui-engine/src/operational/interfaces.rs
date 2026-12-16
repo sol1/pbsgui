@@ -11,7 +11,6 @@ struct Fixture {
     socket: String,
     url: String,
     cookie: String,
-    key: String,
     engine: tokio::task::JoinHandle<()>,
     web: tokio::task::JoinHandle<anyhow::Result<()>>,
 }
@@ -28,16 +27,29 @@ impl Fixture {
             .name(pbsgui_ipc::socket_name(&socket).unwrap())
             .create_tokio()
             .unwrap();
+        let accounts = pbsgui_core::accounts::Store::at(dir.path().join("users.json"));
+        let key = accounts.setup_key().unwrap();
+        accounts
+            .bootstrap(&key, "fixture-admin", "fixture-application-password")
+            .unwrap();
+        std::fs::write(
+            dir.path().join("app-password.txt"),
+            "fixture-application-password",
+        )
+        .unwrap();
+        let auth = crate::auth::Auth::with_store(accounts);
         let engine = tokio::spawn(async move {
             loop {
                 let conn = listener.accept().await.unwrap();
                 let store = store.clone();
+                let auth = auth.clone();
                 tokio::spawn(async move {
                     let (read, write) = tokio::io::split(conn);
                     let mut line = String::new();
                     BufReader::new(read).read_line(&mut line).await.unwrap();
                     let request: Request = serde_json::from_str(&line).unwrap();
-                    crate::handler::handle(store, request, Responder::from_writer(write)).await;
+                    auth.handle(store, request, Responder::from_writer(write))
+                        .await;
                 });
             }
         });
@@ -52,7 +64,7 @@ impl Fixture {
             engine_socket: socket.clone(),
             ..Default::default()
         };
-        let key = config.rotate_key();
+        config.rotate_key();
         let url = config.public_url.clone();
         let path = dir.path().join("web.json");
         config.save(&path).unwrap();
@@ -83,7 +95,6 @@ impl Fixture {
             socket,
             url,
             cookie: String::new(),
-            key,
             engine,
             web,
         };
@@ -96,7 +107,7 @@ impl Fixture {
             .post(format!("{}/api/session", self.url))
             .header("origin", &self.url)
             .header("x-pbsgui-client", "web")
-            .json(&json!({"key":self.key}))
+            .json(&json!({"action":"login","username":"fixture-admin","password":"fixture-application-password"}))
             .send()
             .await
             .unwrap();
@@ -131,7 +142,17 @@ impl Fixture {
         tokio::time::timeout(
             Duration::from_secs(15),
             tokio::process::Command::new(binary)
-                .args(["--socket", &self.socket, "--json", "--timeout", "10"])
+                .args([
+                    "--socket",
+                    &self.socket,
+                    "--json",
+                    "--timeout",
+                    "10",
+                    "--username",
+                    "fixture-admin",
+                    "--password-file",
+                ])
+                .arg(self._dir.path().join("app-password.txt"))
                 .args(args)
                 .stdin(Stdio::null())
                 .output(),

@@ -62,6 +62,9 @@ enum Command {
     },
     /// Run the engine in the foreground (for development).
     Serve {
+        /// Isolated foreground instance directory; also isolates its credential namespace.
+        #[arg(long)]
+        data_directory: Option<std::path::PathBuf>,
         /// Socket base name the GUI connects to.
         #[arg(long, default_value_t = pbsgui_ipc::DEFAULT_SOCKET.to_string())]
         socket: String,
@@ -135,7 +138,28 @@ async fn main() -> anyhow::Result<()> {
     }
     match command {
         Command::SqlProvision { socket } => sql::provision_cli::run(&socket).await,
-        Command::Serve { socket } => {
+        Command::Serve {
+            socket,
+            data_directory,
+        } => {
+            if let Some(path) = data_directory {
+                anyhow::ensure!(
+                    path.is_absolute(),
+                    "Foreground data directory must be absolute"
+                );
+                let text = path
+                    .to_str()
+                    .ok_or_else(|| anyhow::anyhow!("Data directory must be UTF-8"))?
+                    .to_string();
+                let namespace = format!(
+                    "pbsgui-instance-{}",
+                    pbsgui_core::accounts::digest(&text.to_ascii_lowercase())
+                );
+                pbsgui_core::set_profile(pbsgui_core::Profile {
+                    config_subdir: Box::leak(text.into_boxed_str()),
+                    keyring_service: Box::leak(namespace.into_boxed_str()),
+                });
+            }
             config::ensure_dirs()?;
             let store = Arc::new(JobStore::load());
             tracing::info!(socket, "engine serving IPC");

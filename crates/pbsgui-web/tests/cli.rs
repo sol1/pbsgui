@@ -1,8 +1,16 @@
+mod support;
 use std::process::{Command, Stdio};
 
 fn cli(path: &std::path::Path) -> Command {
+    let password = support::config_account(path);
     let mut command = Command::new(env!("CARGO_BIN_EXE_pbsgui-config"));
-    command.arg("--config").arg(path);
+    command
+        .arg("--username")
+        .arg("fixture-admin")
+        .arg("--password-file")
+        .arg(password)
+        .arg("--config")
+        .arg(path);
     command
 }
 

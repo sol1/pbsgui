@@ -925,6 +925,7 @@ async fn get_sql_restore_window(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn restore_sql(
     store: Arc<JobStore>,
     job_id: String,
@@ -964,6 +965,7 @@ async fn restore_sql(
     let _ = responder.send(&reply).await;
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_restore_sql(
     store: &JobStore,
     job_id: &str,

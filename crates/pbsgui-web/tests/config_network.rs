@@ -1,3 +1,4 @@
+mod support;
 use pbsgui_web::{config::Config, tls};
 use std::{
     net::TcpListener,
@@ -7,7 +8,10 @@ use std::{
 };
 
 fn cli(path: &Path, args: &[&str]) -> Output {
+    let password = support::config_account(path);
     Command::new(env!("CARGO_BIN_EXE_pbsgui-config"))
+        .args(["--username", "fixture-admin", "--password-file"])
+        .arg(password)
         .arg("--config")
         .arg(path)
         .args(args)

@@ -5,7 +5,7 @@ use super::{
     provision::{self, ident, literal},
 };
 use anyhow::{ensure, Context};
-use pbs_client::{BackupStats, CryptConfig, SessionParams};
+use pbs_client::{BackupStats, CryptConfig};
 use pbsgui_ipc::{Reply, SqlBackupType, SqlConnection, SqlReplica, SqlStaging};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
@@ -74,7 +74,6 @@ pub struct State {
     pub preferred: bool,
     pub simple: bool,
     pub read_only: bool,
-    pub primary: String,
     pub fork: String,
     pub can_log: bool,
 }
@@ -234,7 +233,6 @@ pub async fn state(client: &mut SqlClient, database: &str) -> anyhow::Result<Sta
         preferred,
         simple: text(row, "recovery_model_desc") == "SIMPLE",
         read_only: row.get::<i32, _>("read_only") == Some(1),
-        primary: text(row, "primary_replica"),
         fork: text(row, "recovery_fork"),
         can_log: row.get::<i32, _>("can_log") == Some(1),
     })
@@ -270,6 +268,15 @@ async fn connect_target(
     )
     .await
 }
+fn choose_candidate(states: &[State], plan: PlanKind, needs_full: bool) -> Option<usize> {
+    if plan == PlanKind::PointInTime && needs_full {
+        states
+            .iter()
+            .position(|s| matches!(s.role, Role::Primary | Role::Standalone))
+    } else {
+        states.iter().position(|s| s.preferred)
+    }
+}
 async fn route(
     connection: &SqlConnection,
     password: Option<&str>,
@@ -301,13 +308,8 @@ async fn route(
         errors.join("; ")
     );
     let needs_full = matches!(run, crate::backup::SqlRun::Full) || !full;
-    let index = if plan == PlanKind::PointInTime && needs_full {
-        candidates
-            .iter()
-            .position(|(_, _, s)| matches!(s.role, Role::Standalone | Role::Primary))
-    } else {
-        candidates.iter().position(|(_, _, s)| s.preferred)
-    };
+    let states: Vec<_> = candidates.iter().map(|(_, _, s)| s.clone()).collect();
+    let index = choose_candidate(&states, plan, needs_full);
     let index=index.context("No eligible approved replica is reachable. Use the original connection's credential wizard to discover/review primary and secondary endpoints and certificates; no separate saved connection is required")?;
     let (target, client, state) = candidates.swap_remove(index);
     let kind = if plan == PlanKind::PointInTime && !needs_full {
@@ -1246,3 +1248,6 @@ pub async fn readiness(
     checks.push(pbsgui_ipc::SqlCheck{name:"Native backup readiness".into(),status:if result.is_ok(){pbsgui_ipc::CheckStatus::Ok}else{pbsgui_ipc::CheckStatus::Fail},detail:result.err().map(|e|format!("{e:#}")).unwrap_or_else(||"Selected database permissions, replica routing and local staging checks passed".into()),hint:Some("SQL service write access is verified by BACKUP itself. Provision only CONNECT/BACKUP DATABASE and optional BACKUP LOG; never add sysadmin to fix routine backups.".into())});
     checks
 }
+
+#[cfg(test)]
+mod tests;

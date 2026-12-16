@@ -1881,7 +1881,7 @@ function gatherSqlConnForm(provisioning = false) {
     if (!secret && !sqlPasswordStored()) throw "Enter a password.";
   }
   const connection = {
-    id: sqlFormId || createId(),
+    id: editingSqlConn?.id || sqlFormId || createId(),
     name,
     server,
     port,

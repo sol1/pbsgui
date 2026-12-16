@@ -38,6 +38,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Validate local service configuration without opening application data or changing services.
+    CheckConfig,
     /// Print the initial master-setup key locally; unavailable after claiming.
     BootstrapKey,
     /// Show the configured port's PowerShell rule, or explicitly try enabling it.
@@ -151,7 +153,10 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         eprintln!("Deployment: {}", deployment_version());
     }
     let accounts = pbsgui_core::accounts::Store::at(path.with_file_name("users.json"));
-    let machine_action = matches!(&command, Command::Serve | Command::Service { .. });
+    let machine_action = matches!(
+        &command,
+        Command::Serve | Command::Service { .. } | Command::CheckConfig
+    );
     let bootstrap_action = matches!(&command, Command::BootstrapKey)
         || (!accounts.initialized()?
             && matches!(&command, Command::ResetKey | Command::Service { .. }));
@@ -184,6 +189,11 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         eprintln!("Signed in: {} ({:?})", user.username, user.role);
     }
     match command {
+        Command::CheckConfig => {
+            Config::load(&path)?.validate()?;
+            println!("Local service configuration is valid.");
+            Ok(())
+        }
         Command::BootstrapKey => {
             println!("Initial access key: {}", accounts.setup_key()?);
             println!("Enter this key to create the master administrator. It does not grant application access by itself.");

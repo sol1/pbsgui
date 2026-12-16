@@ -1,3 +1,4 @@
+mod support;
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -9,14 +10,15 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tower::ServiceExt;
 
-fn configuration() -> (Config, String) {
+fn configuration() -> (Config, String, support::Engine) {
     let mut config = Config {
         public_url: "http://127.0.0.1:8079".into(),
         restrict_public_url: true,
         ..Config::default()
     };
+    let engine = support::attach(&mut config);
     let key = config.rotate_key();
-    (config, key)
+    (config, key, engine)
 }
 
 fn request(method: &str, path: &str, cookie: Option<&str>, value: Value) -> Request<Body> {
@@ -33,10 +35,15 @@ fn request(method: &str, path: &str, cookie: Option<&str>, value: Value) -> Requ
     r.body(Body::from(value.to_string())).unwrap()
 }
 
-async fn login(app: &axum::Router, key: &str) -> String {
+async fn login(app: &axum::Router, _key: &str) -> String {
     let response = app
         .clone()
-        .oneshot(request("POST", "/api/session", None, json!({"key":key})))
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            None,
+            support::credentials(),
+        ))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -47,7 +54,7 @@ async fn login(app: &axum::Router, key: &str) -> String {
 
 #[tokio::test]
 async fn authentication_origin_host_and_logout_protect_privileged_api() {
-    let (config, key) = configuration();
+    let (config, key, _engine) = configuration();
     let app = router(config);
     let response = app
         .clone()
@@ -123,7 +130,7 @@ async fn authentication_origin_host_and_logout_protect_privileged_api() {
 
 #[tokio::test]
 async fn http2_authority_is_validated_without_requiring_an_http1_host_header() {
-    let (config, key) = configuration();
+    let (config, _key, _engine) = configuration();
     let app = router(config);
     let h2 = |authority: &str, host: Option<&str>| {
         let mut request = Request::builder()
@@ -137,7 +144,7 @@ async fn http2_authority_is_validated_without_requiring_an_http1_host_header() {
             request = request.header("host", host);
         }
         request
-            .body(Body::from(json!({"key":key}).to_string()))
+            .body(Body::from(support::credentials().to_string()))
             .unwrap()
     };
     assert_eq!(
@@ -167,7 +174,7 @@ async fn http2_authority_is_validated_without_requiring_an_http1_host_header() {
 
 #[tokio::test]
 async fn invalid_passwords_are_rate_limited_and_request_schema_is_validated() {
-    let (config, key) = configuration();
+    let (config, key, _engine) = configuration();
     let app = router(config);
     let cookie = login(&app, &key).await;
     for body in [
@@ -190,7 +197,7 @@ async fn invalid_passwords_are_rate_limited_and_request_schema_is_validated() {
                     "POST",
                     "/api/session",
                     None,
-                    json!({"key":"wrong"})
+                    json!({"username":"fixture-admin","password":"wrong"})
                 ))
                 .await
                 .unwrap()
@@ -200,7 +207,12 @@ async fn invalid_passwords_are_rate_limited_and_request_schema_is_validated() {
     }
     assert_eq!(
         app.clone()
-            .oneshot(request("POST", "/api/session", None, json!({"key":key})))
+            .oneshot(request(
+                "POST",
+                "/api/session",
+                None,
+                support::credentials()
+            ))
             .await
             .unwrap()
             .status(),
@@ -210,13 +222,13 @@ async fn invalid_passwords_are_rate_limited_and_request_schema_is_validated() {
 
 #[tokio::test]
 async fn https_uses_secure_cookies_and_a_restart_revokes_existing_sessions() {
-    let (mut config, key) = configuration();
+    let (mut config, _key, _engine) = configuration();
     config.certificate = Some("cert.pem".into());
     config.enforce_tls = true;
     config.private_key = Some("key.pem".into());
     config.public_url = "https://127.0.0.1:8079".into();
     let app = router(config.clone());
-    let mut r = request("POST", "/api/session", None, json!({"key":key}));
+    let mut r = request("POST", "/api/session", None, support::credentials());
     r.headers_mut()
         .insert("origin", "https://127.0.0.1:8079".parse().unwrap());
     let response = app.oneshot(r).await.unwrap();
@@ -241,7 +253,8 @@ async fn https_uses_secure_cookies_and_a_restart_revokes_existing_sessions() {
 async fn default_accepts_any_hostname_and_origin_but_still_requires_credentials_and_client_header()
 {
     let mut config = Config::default();
-    let key = config.rotate_key();
+    let _engine = support::attach(&mut config);
+    config.rotate_key();
     config.public_url = "an unused hint, not a restriction".into();
     let app = router(config);
     for (host, origin) in [
@@ -249,7 +262,7 @@ async fn default_accepts_any_hostname_and_origin_but_still_requires_credentials_
         ("192.0.2.4:8079", "https://another-name.example"),
         ("alias.internal:8079", "null"),
     ] {
-        let mut login_request = request("POST", "/api/session", None, json!({"key":key}));
+        let mut login_request = request("POST", "/api/session", None, support::credentials());
         login_request
             .headers_mut()
             .insert("host", host.parse().unwrap());
@@ -273,13 +286,13 @@ async fn default_accepts_any_hostname_and_origin_but_still_requires_credentials_
             StatusCode::OK
         );
     }
-    let mut no_origin = request("POST", "/api/session", None, json!({"key":key}));
+    let mut no_origin = request("POST", "/api/session", None, support::credentials());
     no_origin.headers_mut().remove("origin");
     assert_eq!(
         app.clone().oneshot(no_origin).await.unwrap().status(),
         StatusCode::OK
     );
-    let mut form = request("POST", "/api/session", None, json!({"key":key}));
+    let mut form = request("POST", "/api/session", None, support::credentials());
     form.headers_mut().remove("x-pbsgui-client");
     assert_eq!(
         app.clone().oneshot(form).await.unwrap().status(),
@@ -296,7 +309,7 @@ async fn default_accepts_any_hostname_and_origin_but_still_requires_credentials_
 
 #[tokio::test]
 async fn forwards_typed_requests_and_streams_progress_before_completion() {
-    let (mut config, key) = configuration();
+    let (mut config, key, _engine) = configuration();
     config.engine_socket = format!("pbsgui-web-test-{}", pbsgui_web::config::random_key());
     let name = pbsgui_ipc::socket_name(&config.engine_socket).unwrap();
     let (finish_tx, finish_rx) = tokio::sync::watch::channel(false);
@@ -313,6 +326,16 @@ async fn forwards_typed_requests_and_streams_progress_before_completion() {
                 reader.read_line(&mut line).await.unwrap();
                 let request: pbsgui_ipc::Request = serde_json::from_str(&line).unwrap();
                 let conn = reader.get_mut();
+                if let Some(reply) = support::auth_reply(&request) {
+                    let mut bytes = serde_json::to_vec(&reply).unwrap();
+                    bytes.push(b'\n');
+                    conn.write_all(&bytes).await.unwrap();
+                    return;
+                }
+                let request = match request {
+                    pbsgui_ipc::Request::Authenticated { request, .. } => *request,
+                    _ => unreachable!(),
+                };
                 match request {
                     pbsgui_ipc::Request::Ping => {
                         conn.write_all(b"{\"reply\":\"pong\"}\n").await.unwrap();
@@ -386,7 +409,7 @@ async fn forwards_typed_requests_and_streams_progress_before_completion() {
 
 #[tokio::test]
 async fn reports_unavailable_engine_and_serves_bundled_ui_without_desktop_dependencies() {
-    let (mut config, _) = configuration();
+    let (mut config, _, _engine) = configuration();
     config.engine_socket = format!("missing-{}", pbsgui_web::config::random_key());
     let app = router(config);
     assert_eq!(

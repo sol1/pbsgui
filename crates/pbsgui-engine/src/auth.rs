@@ -298,3 +298,6 @@ fn allowed(role: UserRole, request: &Request) -> bool {
             | Request::ListSqlPending
     )
 }
+
+#[cfg(test)]
+mod tests;

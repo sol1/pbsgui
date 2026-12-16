@@ -1,3 +1,4 @@
+mod support;
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -39,10 +40,15 @@ async fn call(
     )
 }
 
-async fn login(app: &axum::Router, key: &str) -> String {
+async fn login(app: &axum::Router, _key: &str) -> String {
     let response = app
         .clone()
-        .oneshot(request("POST", "/api/session", None, json!({"key":key})))
+        .oneshot(request(
+            "POST",
+            "/api/session",
+            None,
+            support::credentials(),
+        ))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -66,6 +72,7 @@ async fn settings_are_authenticated_redacted_validated_and_staged_with_concurren
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("web.json");
     let mut config = Config::default();
+    let _engine = support::attach(&mut config);
     let key = config.rotate_key();
     let original_hash = config.access_key_hash.clone();
     config.save(&path).unwrap();
@@ -158,6 +165,7 @@ async fn certificate_upload_requires_active_https_and_never_echoes_pems_or_chang
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("web.json");
     let mut config = Config::default();
+    let _engine = support::attach(&mut config);
     let key = config.rotate_key();
     config.save(&path).unwrap();
     let http = router_with_settings(config.clone(), path.clone());
@@ -252,12 +260,12 @@ async fn wait(client: &reqwest::Client, url: &str) {
     panic!("listener did not start at {url}");
 }
 
-async fn native_login(client: &reqwest::Client, url: &str, key: &str) -> String {
+async fn native_login(client: &reqwest::Client, url: &str, _key: &str) -> String {
     let response = client
         .post(format!("{url}/api/session"))
         .header("x-pbsgui-client", "web")
         .header("content-type", "application/json")
-        .body(json!({"key":key}).to_string())
+        .body(support::credentials().to_string())
         .send()
         .await
         .unwrap();
@@ -305,6 +313,7 @@ async fn native_restart_moves_ports_switches_tls_and_revokes_sessions_without_re
         listen: free_address(),
         ..Config::default()
     };
+    let _engine = support::attach(&mut config);
     let key = config.rotate_key();
     config.save(&path).unwrap();
     let host = tokio::spawn(pbsgui_web::server::serve_config(path.clone()));
@@ -599,6 +608,7 @@ async fn same_port_rebind_preserves_a_working_listener_when_another_address_is_b
         listen: free_address(),
         ..Config::default()
     };
+    let _engine = support::attach(&mut config);
     let key = config.rotate_key();
     config.save(&path).unwrap();
     let host = tokio::spawn(pbsgui_web::server::serve_config(path));
