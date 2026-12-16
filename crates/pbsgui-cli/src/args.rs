@@ -166,6 +166,12 @@ pub enum Pbs {
 
 #[derive(Subcommand)]
 pub enum Sql {
+    /// Preview the SQL TLS certificate without authenticating.
+    Certificate {
+        server: String,
+        #[arg(long)]
+        port: Option<u16>,
+    },
     List,
     Get {
         id: String,

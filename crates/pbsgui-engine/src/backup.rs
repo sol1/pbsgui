@@ -793,27 +793,32 @@ async fn backup_sql_to_pbs(
     // (Always On preferred-replica gating; standalone databases always proceed).
     // For a Failover Cluster Instance, failing to reach it locally means it is
     // active on another node, so skip rather than fail.
-    let mut gate =
-        match crate::sql::probe::connect(&conn.server, conn.port, &conn.auth, password.as_deref())
-            .await
-        {
-            Ok(client) => client,
-            Err(e) if conn.failover_cluster => {
-                let _ = events
-                    .send(Reply::Log {
-                        line: format!(
+    let mut gate = match crate::sql::probe::connect(
+        &conn.server,
+        conn.port,
+        &conn.auth,
+        password.as_deref(),
+        conn.trust_server_certificate.as_ref(),
+    )
+    .await
+    {
+        Ok(client) => client,
+        Err(e) if conn.failover_cluster => {
+            let _ = events
+                .send(Reply::Log {
+                    line: format!(
                         "the failover cluster instance is not active on this node; skipping ({e:#})"
                     ),
-                    })
-                    .await;
-                return Ok((
-                    "skipped: the failover cluster instance is not active on this node".to_string(),
-                    None,
-                    false,
-                ));
-            }
-            Err(e) => return Err(e),
-        };
+                })
+                .await;
+            return Ok((
+                "skipped: the failover cluster instance is not active on this node".to_string(),
+                None,
+                false,
+            ));
+        }
+        Err(e) => return Err(e),
+    };
 
     let (mut chunks, mut uploaded, mut reused, mut bytes) = (0u64, 0u64, 0u64, 0u64);
     let (mut uploaded_bytes, mut stored_bytes) = (0u64, 0u64);
@@ -926,6 +931,7 @@ async fn backup_sql_to_pbs(
                     conn.port,
                     &conn.auth,
                     password.as_deref(),
+                    conn.trust_server_certificate.as_ref(),
                     db,
                     &params,
                     &archive,
@@ -945,6 +951,7 @@ async fn backup_sql_to_pbs(
                     conn.port,
                     &conn.auth,
                     password.as_deref(),
+                    conn.trust_server_certificate.as_ref(),
                     db,
                     &params,
                     &archive,
@@ -1119,6 +1126,7 @@ async fn backup_sql_to_folder(
             conn.port,
             &conn.auth,
             password.as_deref(),
+            conn.trust_server_certificate.as_ref(),
             db,
             &out,
         )
