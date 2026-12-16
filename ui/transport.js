@@ -88,7 +88,7 @@
             let username=document.getElementById("app-username").value.trim();
             const realm=document.getElementById("app-realm").value;
             if(provider?.enabled && realm && !username.includes("@"))username+=`@${realm}`;
-            if(provider?.enabled && username!=="admin" && !native && location.protocol!=="https:")throw new Error("Proxmox sign-in requires HTTPS. Enable TLS with pbsgui-config before entering Proxmox credentials.");
+            if(((provider?.enabled && username!=="admin") || username.includes("@")) && !native && location.protocol!=="https:")throw new Error("Proxmox sign-in requires HTTPS. Enable TLS with pbsgui-config before entering Proxmox credentials.");
             const password=document.getElementById("app-login-password").value;
             if (!username || !password) throw new Error("Enter username and password.");
             if (!initialized && password!==document.getElementById("app-confirm-password").value) throw new Error("Passwords do not match.");
