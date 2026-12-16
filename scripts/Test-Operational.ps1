@@ -66,6 +66,7 @@ switch ($Profile) {
             Test-OperationalRunnerFailure
         }
         Invoke-OperationalCheck 'OFF-10' 'Installer component selection and upgrade preflight' {
+            Invoke-OperationalTool ([Environment]::ProcessPath) @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-InstallerNames.ps1')) | Out-Null
             Invoke-OperationalTool ([Environment]::ProcessPath) @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-Installer.ps1')) | Out-Null
             Invoke-OperationalTool ([Environment]::ProcessPath) @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-Maintenance.ps1')) | Out-Null
         }

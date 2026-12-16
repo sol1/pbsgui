@@ -56,6 +56,14 @@ For the graphical executable, unattended component selection is:
 .\pbsgui_VERSION_x64-setup.exe /S /COMPONENTS=Web /ADDTOPATH /OPENFIREWALL
 ```
 
+Future release installers include the full tag version (without its leading `v`),
+including the fork subversion. For example, Core 5 will use
+`pbsgui_0.4.0-cormier-core.5_x64-setup.exe` and
+`pbsgui_0.4.0-cormier-core.5_x64-setup-online.exe`. In the commands above,
+replace `VERSION` with that full version. Existing Core 4 and older published
+assets retain their original filenames. CI downloads include a commit and
+workflow run/attempt identifier; local batch builds include a commit and timestamp.
+
 `/D=C:\Program Files\PBSGui` can select a directory and must be the last NSIS
 argument. Unattended console installation requires an explicit component choice.
 Omitting the PATH/firewall flags leaves them unchanged. Console installations can
