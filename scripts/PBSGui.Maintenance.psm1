@@ -35,12 +35,41 @@ function Get-PBSGuiRegistrations {
         if (Test-Path -LiteralPath $path) { Get-ItemProperty -LiteralPath $path }
     }
 }
+function Test-PBSGuiInstallerFirewallRule {
+    param($Rule,[string[]]$Programs,[string]$Directory,[bool]$InstallerCreated=$false)
+    if ($Rule.Name -cne 'PBSGui-Web' -or $Programs.Count -ne 1) { return $false }
+    # New installs carry an explicit owner group. Older installers need BOTH
+    # their saved creation record and the exact application path, never a label.
+    $marked=$Rule.Group -ceq 'PBSGui Installer Web Access'
+    $legacy=-not $Rule.Group -and $Rule.DisplayName -ceq 'PBSGui web administration' -and $InstallerCreated
+    if (-not ($marked -or $legacy)) { return $false }
+    try {
+        $expected=[IO.Path]::GetFullPath((Join-Path $Directory 'pbsgui-web.exe'))
+        $actual=[IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Programs[0]))
+        return $actual -ieq $expected
+    } catch { return $false }
+}
 function Get-PBSGuiOwnedFirewallRules {
-    @(Get-NetFirewallRule -ErrorAction Stop | Where-Object {
-        $_.Name -eq 'PBSGui-Web' -or
-        ($_.Name -eq 'PBSGui-WinRM' -and $_.Group -eq 'PBSGui Remote Management') -or
-        ($_.Name -like 'PBSGui-Web-Port-*' -and $_.Group -eq 'PBSGui Engine Port Access') -or
-        $_.DisplayName -match '^PBSGui web(?: administration| management| [0-9]{1,5})?$'
+    param([string[]]$InstallDirectories=@())
+    @(Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop | Where-Object {
+        $rule=$_
+        if ($rule.Name -ceq 'PBSGui-WinRM' -and $rule.Group -ceq 'PBSGui Remote Management') { return $true }
+        if ($rule.Name -cmatch '^PBSGui-Web-Port-([1-9][0-9]{0,4})$' -and $rule.Group -ceq 'PBSGui Engine Port Access' -and [int]$Matches[1] -le 65535) { return $true }
+        if ($rule.Name -cne 'PBSGui-Web') { return $false }
+        if ($rule.Group -ceq 'PBSGui Installer Web Access') { return $true }
+        if ($rule.Group) { return $false }
+        foreach ($directory in $InstallDirectories) {
+            $record=Join-Path $directory 'install-options.json'
+            if (-not (Test-Path -LiteralPath $record -PathType Leaf)) { continue }
+            try {
+                $options=Get-Content -LiteralPath $record -Raw | ConvertFrom-Json
+                $created=$options.PSObject.Properties['firewall_created']
+                if (-not $created -or $created.Value -isnot [bool] -or -not $created.Value) { continue }
+                $programs=@($rule | Get-NetFirewallApplicationFilter -ErrorAction Stop | ForEach-Object Program)
+                if (Test-PBSGuiInstallerFirewallRule $rule $programs $directory $true) { return $true }
+            } catch { Write-Warning 'Could not verify a legacy PBSGui-Web firewall rule; preserving it for manual review.' }
+        }
+        return $false
     })
 }
 function Get-PBSGuiLocalInventory {
@@ -73,7 +102,7 @@ function Get-PBSGuiLocalInventory {
         Services=$services
         ServiceAccounts=@($accounts | Select-Object -Unique)
         Registrations=$registrations
-        FirewallRules=@(Get-PBSGuiOwnedFirewallRules)
+        FirewallRules=@(Get-PBSGuiOwnedFirewallRules -InstallDirectories $directories)
         StateDirectory=(Join-Path $env:ProgramData 'pbsgui')
     }
 }
@@ -324,4 +353,4 @@ function Remove-PBSGuiLocalInstallation {
     else { Write-Host 'Local PBSGui applications and firewall rules removed. Configuration and stored credentials preserved. Use -Wipe for destructive state/key removal.' }
     Write-Host 'Shared Windows WinRM/WebView2 and remote PBS backups/SQL databases were not removed.'
 }
-Export-ModuleMember -Function Get-PBSGuiLocalInventory,Test-PBSGuiWinRM,Enable-PBSGuiWinRM,Remove-PBSGuiLocalInstallation,Remove-PBSGuiCurrentCredentials,Assert-PBSGuiTarget
+Export-ModuleMember -Function Get-PBSGuiLocalInventory,Test-PBSGuiWinRM,Enable-PBSGuiWinRM,Remove-PBSGuiLocalInstallation,Remove-PBSGuiCurrentCredentials,Assert-PBSGuiTarget,Test-PBSGuiInstallerFirewallRule

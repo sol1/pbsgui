@@ -71,19 +71,56 @@ $passed++
 $module=New-TestModule
 & $module {
     function script:Get-NetFirewallRule {
-        param($ErrorAction)
+        param($PolicyStore,$ErrorAction)
+        if ($PolicyStore -ne 'PersistentStore') { throw 'Cleanup queried shared/domain firewall policy.' }
         foreach ($item in @(
-            @('PBSGui-Web','PBSGui web administration',''),
+            @('PBSGui-Web','PBSGui web administration','PBSGui Installer Web Access'),
             @('PBSGui-Web-Port-8097','helper','PBSGui Engine Port Access'),
             @('{manual-guid}','PBSGui web 8097',''),
             @('PBSGui-WinRM','PBSGui Windows remote management','PBSGui Remote Management'),
             @('foreign','Other application',''),
-            @('PBSGui-Web-Port-9999','Foreign helper owner','Other group')
+            @('PBSGui-Web-Port-9999','Foreign helper owner','Other group'),
+            @('PBSGui-Web-Port-65536','Invalid port','PBSGui Engine Port Access'),
+            @('PBSGui-Web-Port-custom','Lookalike name','PBSGui Engine Port Access'),
+            @('{manual-admin}','PBSGui web administration',''),
+            @('{manual-management}','PBSGui web management',''),
+            @('WINRM-HTTP-In-TCP','Windows Remote Management','Windows Remote Management'),
+            @('same-port-sql','SQL port access','Other application'),
+            @('PBSGui-Web','PBSGui web administration','Foreign owner')
         )) { [pscustomobject]@{Name=$item[0];DisplayName=$item[1];Group=$item[2]} }
     }
     $names=@(Get-PBSGuiOwnedFirewallRules | ForEach-Object Name)
-    if ($names.Count -ne 4 -or 'foreign' -in $names -or 'PBSGui-Web-Port-9999' -in $names) { throw 'Firewall ownership filtering failed' }
+    if (($names -join ',') -cne 'PBSGui-Web,PBSGui-Web-Port-8097,PBSGui-WinRM') { throw 'Firewall ownership filtering failed' }
 }
+$passed++
+# Old unmarked installer rules require a saved creation record AND exact program.
+$legacyFixture=Join-Path $repo ('artifacts/maintenance-tests/'+[Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $legacyFixture | Out-Null
+$module=New-TestModule
+& $module {
+    param($directory)
+    $script:program=Join-Path $directory 'pbsgui-web.exe'
+    function script:Get-NetFirewallRule {
+        param($PolicyStore,$ErrorAction)
+        [pscustomobject]@{Name='PBSGui-Web';DisplayName='PBSGui web administration';Group=''}
+    }
+    function script:Get-NetFirewallApplicationFilter {
+        param([Parameter(ValueFromPipeline)]$InputObject)
+        process { [pscustomobject]@{Program=$script:program} }
+    }
+    if (@(Get-PBSGuiOwnedFirewallRules -InstallDirectories @($directory)).Count) { throw 'Unrecorded legacy rule was claimed.' }
+    Set-Content -LiteralPath (Join-Path $directory 'install-options.json') '{"firewall_created":true}'
+    if (@(Get-PBSGuiOwnedFirewallRules -InstallDirectories @($directory)).Count -ne 1) { throw 'Recorded installer rule not recognized.' }
+    $script:program=Join-Path $directory 'other.exe'
+    if (@(Get-PBSGuiOwnedFirewallRules -InstallDirectories @($directory)).Count) { throw 'Stale record claimed another program rule.' }
+    $script:program=Join-Path (Join-Path $directory 'other-install') 'pbsgui-web.exe'
+    if (@(Get-PBSGuiOwnedFirewallRules -InstallDirectories @($directory)).Count) { throw 'Another installation path was claimed.' }
+    $script:program=Join-Path $directory 'pbsgui-web.exe'
+    Set-Content -LiteralPath (Join-Path $directory 'install-options.json') '{"firewall_created":false}'
+    if (@(Get-PBSGuiOwnedFirewallRules -InstallDirectories @($directory)).Count) { throw 'False ownership record was accepted.' }
+    Set-Content -LiteralPath (Join-Path $directory 'install-options.json') 'broken json'
+    if (@(Get-PBSGuiOwnedFirewallRules -InstallDirectories @($directory)).Count) { throw 'Malformed record claimed a rule.' }
+} $legacyFixture
 $passed++
 # Explicit credentials and SSL must be forwarded; never serialize the password.
 $module=New-TestModule
@@ -109,7 +146,17 @@ if ($env:OS -eq 'Windows_NT') {
         $module=New-TestModule
         & $module {
             param($directory,$state)
-            $script:inventory=[pscustomobject]@{InstallDirectories=@($directory);StateDirectory=$state;ServiceAccounts=@('LocalSystem');Services=@();Registrations=@();FirewallRules=@([pscustomobject]@{Name='PBSGui-Web'})}
+            $script:firewallRules=New-Object 'Collections.Generic.List[object]'
+            foreach ($rule in @(
+                [pscustomobject]@{Name='PBSGui-Web';DisplayName='PBSGui web administration';Group='PBSGui Installer Web Access';LocalPort=8079},
+                [pscustomobject]@{Name='PBSGui-Web-Port-8079';DisplayName='PBSGui web TCP 8079';Group='PBSGui Engine Port Access';LocalPort=8079},
+                [pscustomobject]@{Name='PBSGui-WinRM';DisplayName='PBSGui Windows remote management';Group='PBSGui Remote Management';LocalPort=5985},
+                [pscustomobject]@{Name='manual';DisplayName='PBSGui web 8079';Group='';LocalPort=8079},
+                [pscustomobject]@{Name='same-port';DisplayName='Another app';Group='Other owner';LocalPort=8079},
+                [pscustomobject]@{Name='WINRM-HTTP-In-TCP';DisplayName='Windows Remote Management';Group='Windows Remote Management';LocalPort=5985}
+            )) { $script:firewallRules.Add($rule) }
+            function script:Get-NetFirewallRule { param($PolicyStore,$ErrorAction); if ($PolicyStore -ne 'PersistentStore') { throw 'Wrong policy store' }; $script:firewallRules.ToArray() }
+            $script:inventory=[pscustomobject]@{InstallDirectories=@($directory);StateDirectory=$state;ServiceAccounts=@('LocalSystem');Services=@();Registrations=@();FirewallRules=@(Get-PBSGuiOwnedFirewallRules)}
             $script:events=New-Object 'Collections.Generic.List[string]'
             function script:Assert-PBSGuiLocalAdministrator { }
             function script:Get-PBSGuiLocalInventory { param($InstallDirectory); $script:inventory }
@@ -118,10 +165,16 @@ if ($env:OS -eq 'Windows_NT') {
             function script:Remove-PBSGuiServiceRegistration { param($Name); $script:events.Add("remove:$Name") }
             function script:Remove-PBSGuiSystemCredentials { $script:events.Add('credentials:SYSTEM'); 2 }
             function script:Remove-PBSGuiCurrentCredentials { $script:events.Add('credentials:current'); 1 }
-            function script:Remove-NetFirewallRule { param([Parameter(ValueFromPipeline)]$InputObject); process { $script:events.Add('firewall') } }
+            function script:Remove-NetFirewallRule {
+                param([Parameter(ValueFromPipeline)]$InputObject)
+                process {
+                    if ($InputObject.Name -notin @('PBSGui-Web','PBSGui-Web-Port-8079','PBSGui-WinRM')) { throw 'UNSAFE: removed another firewall rule' }
+                    $script:firewallRules.Remove($InputObject) | Out-Null
+                    $script:events.Add('firewall')
+                }
+            }
             function script:Remove-PBSGuiPathEntries { param($Directories); $script:events.Add('path') }
             function script:Get-PBSGuiLocalServices { @() }
-            function script:Get-PBSGuiOwnedFirewallRules { @() }
         } $directory $state
         # Isolate shortcut locations too, even though there are no links to remove.
         $savedData=$env:ProgramData; $savedAppData=$env:APPDATA; $savedPublic=$env:PUBLIC; $savedUserProfile=$env:USERPROFILE
@@ -130,6 +183,7 @@ if ($env:OS -eq 'Windows_NT') {
             Remove-PBSGuiLocalInstallation -Wipe:$wipe -ExpectedComputerName $env:COMPUTERNAME
         } finally { $env:ProgramData=$savedData; $env:APPDATA=$savedAppData; $env:PUBLIC=$savedPublic; $env:USERPROFILE=$savedUserProfile }
         $events=& $module { $script:events.ToArray() }
+        & $module { if (($script:firewallRules.Name -join ',') -cne 'manual,same-port,WINRM-HTTP-In-TCP') { throw 'Uninstall changed unrelated firewall settings.' } }
         Assert ($events[0] -eq 'remove:pbsgui-web' -and $events[1] -eq 'remove:pbsgui-engine') 'Service removal order changed.'
         Assert ('firewall' -in $events -and 'path' -in $events) 'Uninstall left application exposure/path behind.'
         Assert (('credentials:SYSTEM' -in $events) -eq $wipe) 'SYSTEM credentials did not follow wipe selection.'
