@@ -126,11 +126,17 @@ in elevated **Windows PowerShell 5.1**. No WinRM session is required:
 Inventory finds standard directories, registered custom directories and service
 executable directories, including the original engine sidecar. Removal stops
 web before engine, removes application files, registrations, shortcuts and exact
-machine/current-user PATH entries. It removes `PBSGui-Web`, helper-owned
-`PBSGui-Web-Port-*`, the owned `PBSGui-WinRM` rule, and manually named `PBSGui web PORT`, `PBSGui web management`
-or `PBSGui web administration` firewall rules, even without older installer
-ownership records. Custom rule names outside these conventions need separate
-review. Unrelated rules and unrelated files in custom directories stay. Broad
+machine/current-user PATH entries. Firewall removal is limited to the local
+PersistentStore and rules with exact PBSGui names and owner groups:
+`PBSGui-Web` / `PBSGui Installer Web Access`, numeric `PBSGui-Web-Port-PORT` /
+`PBSGui Engine Port Access`, and `PBSGui-WinRM` / `PBSGui Remote Management`.
+Older unmarked installer rules also require `firewall_created: true` in that
+installation's `install-options.json` and an application filter pointing to its
+exact `pbsgui-web.exe`. Upgrades update verified installer rules in place and
+refuse conflicting ownership. Missing or uncertain ownership is preserved for
+manual review, including manually copied `PBSGui web PORT` commands. Display
+names or matching ports alone never establish ownership. Windows/domain rules
+and unrelated rules/files in custom directories stay. Broad
 paths and reparse points are rejected before removal.
 
 Full wipe also removes `%ProgramData%\pbsgui` (including generated TLS files) and

@@ -1,5 +1,6 @@
 Set-StrictMode -Version 2.0
 $ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSScriptRoot 'PBSGui.Maintenance.psm1') -Scope Local
 
 function Assert-PBSGuiAdministrator {
     $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
@@ -115,11 +116,16 @@ function Enable-PBSGuiFirewall {
     if ($config.listen -notmatch ':(\d+)$') { throw 'Invalid configured web listener.' }
     $port=[int]$Matches[1]
     if ($port -lt 1 -or $port -gt 65535) { throw 'Invalid configured web port.' }
-    $rule=Get-NetFirewallRule -Name 'PBSGui-Web' -ErrorAction SilentlyContinue
+    $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore -Name 'PBSGui-Web' -ErrorAction SilentlyContinue)
     $options=Read-PBSGuiInstallOptions $Directory
-    if ($rule -and -not $options.firewall_created) { throw 'A PBSGui-Web firewall rule already exists outside this installer. Review it before replacing it.' }
-    if ($rule) { Remove-NetFirewallRule -Name 'PBSGui-Web' -ErrorAction Stop }
-    New-NetFirewallRule -Name 'PBSGui-Web' -DisplayName 'PBSGui web administration' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Program (Join-Path $Directory 'pbsgui-web.exe') -Profile Domain,Private -RemoteAddress ($RemoteAddress -split ',') -ErrorAction Stop | Out-Null
+    if ($rules.Count -gt 1) { throw 'Multiple PBSGui-Web firewall rules exist; no firewall changes made.' }
+    if ($rules.Count -eq 1) {
+        $programs=@($rules[0] | Get-NetFirewallApplicationFilter -ErrorAction Stop | ForEach-Object Program)
+        if (-not (Test-PBSGuiInstallerFirewallRule $rules[0] $programs $Directory $options.firewall_created)) { throw 'A PBSGui-Web firewall rule already exists outside this installer. No firewall changes made.' }
+        $rules[0] | Set-NetFirewallRule -Enabled True -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Program (Join-Path $Directory 'pbsgui-web.exe') -Profile Domain,Private -RemoteAddress ($RemoteAddress -split ',') -ErrorAction Stop | Out-Null
+    } else {
+        New-NetFirewallRule -PolicyStore PersistentStore -Name 'PBSGui-Web' -DisplayName 'PBSGui web administration' -Group 'PBSGui Installer Web Access' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Program (Join-Path $Directory 'pbsgui-web.exe') -Profile Domain,Private -RemoteAddress ($RemoteAddress -split ',') -ErrorAction Stop | Out-Null
+    }
     $options.firewall_created=$true
     $options.open_firewall=$true
     $options.firewall_remote_address=$RemoteAddress
@@ -206,7 +212,14 @@ function Uninstall-PBSGuiServices {
         Invoke-PBSGuiBinary (Join-Path $InstallDirectory $name) @('service','uninstall')
     }
     $options=Read-PBSGuiInstallOptions $InstallDirectory
-    if ($options.firewall_created) { Get-NetFirewallRule -Name 'PBSGui-Web' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop }
+    if ($options.firewall_created) {
+        $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore -Name 'PBSGui-Web' -ErrorAction SilentlyContinue)
+        foreach ($rule in $rules) {
+            $programs=@($rule | Get-NetFirewallApplicationFilter -ErrorAction Stop | ForEach-Object Program)
+            if ($rules.Count -eq 1 -and (Test-PBSGuiInstallerFirewallRule $rule $programs $InstallDirectory $true)) { $rule | Remove-NetFirewallRule -ErrorAction Stop }
+            else { Write-Warning 'PBSGui-Web firewall ownership is unverified; preserving it for manual review.' }
+        }
+    }
     if ($options.path_added) {
         $current=Get-PBSGuiMachinePath
         $remaining=@($current -split ';' | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\','/') -ine $InstallDirectory.TrimEnd('\','/') })

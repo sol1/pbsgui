@@ -3,6 +3,12 @@
 These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
 This page describes implementation and test evidence, not a production deployment.
 
+Core 11 restricts firewall cleanup to explicitly owned local rules. Display names
+and shared ports are never enough to select a rule. Older installer rules require
+the recorded creation flag and exact application path. Upgrade refuses foreign
+rules and updates its own rule in place. Normal uninstall and full wipe preserve
+manual, unrelated and built-in Windows rules; regression fixtures cover both.
+
 Core 6 adds guided PBS setup in web, desktop and CLI: separate host/token fields,
 credential-free certificate preview and explicit acceptance, accessible datastore/
 namespace discovery and test-before-save. Advanced repository entry is retained.
@@ -31,7 +37,7 @@ See [browser settings]({{wiki}}/Windows-Server-Core#browser-settings).
 
 The installer maintenance update adds local inventory, uninstall/full wipe and
 optional WinRM setup/checks. Uninstall removes application firewall exposure,
-including documented manual rules. Full wipe handles app state and SYSTEM/current
+with ownership checks (Core 11 preserves manual rules). Full wipe handles app state and SYSTEM/current
 account credentials, with explicit other-account limitations. See
 [installation and maintenance]({{wiki}}/Installation-Choices#local-maintenance-and-full-wipe).
 

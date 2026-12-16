@@ -158,9 +158,10 @@ $firewallData=Join-Path $fixture 'firewall-data'
 New-Item -ItemType Directory -Force -Path $firewallInstall,(Join-Path $firewallData 'pbsgui') | Out-Null
 Set-Content (Join-Path $firewallData 'pbsgui/web.json') '{"enabled":true,"listen":"[::]:9443","public_url":"unused hint"}'
 & $module {
-    function script:Get-NetFirewallRule { param($Name,$ErrorAction); return $null }
+    function script:Get-NetFirewallRule { param($Name,$PolicyStore,$ErrorAction); if ($PolicyStore -ne 'PersistentStore') { throw 'Wrong policy store' }; return @() }
     function script:New-NetFirewallRule {
-        param($Name,$DisplayName,$Direction,$Action,$Protocol,$LocalPort,$Program,$Profile,$RemoteAddress,$ErrorAction)
+        param($Name,$DisplayName,$Group,$PolicyStore,$Direction,$Action,$Protocol,$LocalPort,$Program,$Profile,$RemoteAddress,$ErrorAction)
+        if ($Name -cne 'PBSGui-Web' -or $Group -cne 'PBSGui Installer Web Access' -or $PolicyStore -ne 'PersistentStore') { throw 'Missing installer firewall ownership.' }
         if ($LocalPort -ne 9443 -or $Protocol -ne 'TCP' -or $Direction -ne 'Inbound' -or $Action -ne 'Allow') { throw 'Incorrect firewall protocol/port.' }
         if (($Profile -join ',') -ne 'Domain,Private' -or ($RemoteAddress -join ',') -ne 'LocalSubnet') { throw 'Firewall scope was widened.' }
         $script:firewallCalls++
@@ -177,5 +178,51 @@ try {
     & $module { param($directory); Enable-PBSGuiFirewall $directory; if ($script:firewallCalls -ne 1) { throw 'Disabled web listener opened a port.' } } $firewallInstall
 } finally { $env:ProgramData=$savedData }
 $passed++
+# Upgrade/uninstall must preserve a rule replaced by an administrator, even
+# when an old creation flag exists. Never remove/recreate rules during upgrade.
+Set-Content (Join-Path $firewallData 'pbsgui/web.json') '{"enabled":true,"listen":"0.0.0.0:9443"}'
+foreach ($scenario in @('legacy-owned','marked-owned','foreign-group','foreign-program','unrecorded','duplicate')) {
+    $module=New-TestModule
+    & $module {
+        param($directory,$scenario)
+        $script:changed=New-Object 'Collections.Generic.List[string]'
+        $script:ownedProgram=Join-Path $directory 'pbsgui-web.exe'
+        $group=if ($scenario -eq 'marked-owned') { 'PBSGui Installer Web Access' } elseif ($scenario -eq 'foreign-group') { 'Other application' } else { '' }
+        $script:rule=[pscustomobject]@{Name='PBSGui-Web';DisplayName='PBSGui web administration';Group=$group}
+        if ($scenario -eq 'foreign-program') { $script:ownedProgram=Join-Path $directory 'other.exe' }
+        $script:duplicate=$scenario -eq 'duplicate'
+        function script:Get-NetFirewallRule {
+            param($Name,$PolicyStore,$ErrorAction)
+            if ($PolicyStore -ne 'PersistentStore' -or $Name -cne 'PBSGui-Web') { throw 'Broad firewall query' }
+            $script:rule
+            if ($script:duplicate) { $script:rule }
+        }
+        function script:Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$InputObject); process { [pscustomobject]@{Program=$script:ownedProgram} } }
+        function script:Set-NetFirewallRule {
+            param([Parameter(ValueFromPipeline)]$InputObject,$Enabled,$Direction,$Action,$Protocol,$LocalPort,$Program,$Profile,$RemoteAddress)
+            process { if ($InputObject -ne $script:rule) { throw 'Changed a different rule' }; $script:changed.Add('update') }
+        }
+        function script:Remove-NetFirewallRule { param([Parameter(ValueFromPipeline)]$InputObject); process { if ($InputObject -ne $script:rule) { throw 'Removed a different rule' }; $script:changed.Add('remove') } }
+        function script:New-NetFirewallRule { throw 'Existing rule deleted/recreated' }
+        function script:Assert-PBSGuiAdministrator { }
+        function script:Assert-PBSGuiServiceLocation { return $null }
+        function script:Stop-PBSGuiService { }
+        function script:Get-PBSGuiMachinePath { '' }
+        function script:Send-PBSGuiEnvironmentChange { }
+    } $firewallInstall $scenario
+    $created=$scenario -ne 'unrecorded'
+    @{firewall_created=$created;open_firewall=$false;path_added=$false;firewall_remote_address='LocalSubnet'} | ConvertTo-Json | Set-Content (Join-Path $firewallInstall 'install-options.json')
+    $savedData=$env:ProgramData
+    try {
+        $env:ProgramData=$firewallData
+        if ($scenario -in @('legacy-owned','marked-owned')) { & $module { param($d); Enable-PBSGuiFirewall $d } $firewallInstall }
+        else { Expect-Failure { & $module { param($d); Enable-PBSGuiFirewall $d } $firewallInstall } 'outside this installer|Multiple PBSGui-Web' }
+        Uninstall-PBSGuiServices $firewallInstall
+    } finally { $env:ProgramData=$savedData }
+    $changes=& $module { $script:changed.ToArray() }
+    if ($scenario -in @('legacy-owned','marked-owned')) { Assert (($changes -join ',') -eq 'update,remove') 'Owned rule update/removal failed.' }
+    else { Assert ($changes.Count -eq 0) 'Foreign/ambiguous firewall rule was modified.' }
+    $passed++
+}
 Remove-Module PBSGui.Installer
 Write-Output "Passed $passed installer scenarios. No machine services or credentials were changed."
