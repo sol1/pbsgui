@@ -124,6 +124,14 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
                 .await;
         }
         Request::AuthStatus
+        | Request::AuthProvider
+        | Request::AuthOpenIdStart { .. }
+        | Request::AuthOpenIdFinish { .. }
+        | Request::AuthProxmox { .. }
+        | Request::GetProxmoxAuth
+        | Request::PreviewProxmoxCertificate { .. }
+        | Request::JoinProxmox { .. }
+        | Request::SetProxmoxRole { .. }
         | Request::AuthUnlock { .. }
         | Request::AuthLogin { .. }
         | Request::AuthBootstrap { .. }

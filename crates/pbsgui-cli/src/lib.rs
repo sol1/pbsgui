@@ -24,6 +24,13 @@ pub async fn run() -> anyhow::Result<()> {
         timeout: args.timeout,
     };
     let command = args.command.unwrap_or(Command::Interactive);
+    if matches!(&command, Command::AdminToken) {
+        println!(
+            "Local admin token (one use, expires in 10 minutes):\n{}",
+            pbsgui_ipc::recovery::Recovery::generate_local()?
+        );
+        return Ok(());
+    }
     if matches!(&command, Command::BootstrapKey) {
         pbsgui_core_config_key()?;
         return Ok(());
@@ -37,7 +44,7 @@ pub async fn run() -> anyhow::Result<()> {
             Some(p) => app_password_file(p)?,
             None => hidden("Application password")?.context("Password required")?,
         };
-        let user = pbsgui_ipc::accounts::Store::machine().verify(&name, &password)?;
+        let user = pbsgui_ipc::recovery::console_login(&name, &password)?;
         if user.role != UserRole::Admin {
             bail!("Admin role required to manage the engine service");
         }
@@ -80,6 +87,55 @@ pub async fn run() -> anyhow::Result<()> {
         bail!("--json is for engine data commands; guided forms and service/configuration consoles use text output");
     }
     match command {
+        Command::AdminToken => unreachable!(),
+        Command::Proxmox { action } => match action {
+            Proxmox::Show => {
+                client.execute(Request::GetProxmoxAuth).await?;
+            }
+            Proxmox::Preview { endpoint } => {
+                client
+                    .execute(Request::PreviewProxmoxCertificate { endpoint })
+                    .await?;
+            }
+            Proxmox::Role { username, role } => {
+                let role = match role.as_str() {
+                    "admin" => UserRole::Admin,
+                    "config" => UserRole::Config,
+                    _ => UserRole::ReadOnly,
+                };
+                client
+                    .execute(Request::SetProxmoxRole { username, role })
+                    .await?;
+            }
+            Proxmox::Join { endpoint, sha256 } => {
+                if !args.yes && !interactive::confirm("Join Proxmox, create the PBS-SQL-Backup access group and a scoped group-reader identity, then disable local password sign-in?")?{bail!("Cancelled");}
+                let mut password =
+                    hidden("Proxmox root@pam password (or fully authenticated Proxmox ticket)")?
+                        .context("Root authentication required")?;
+                let mut challenge = None;
+                loop {
+                    let reply = client
+                        .query(Request::JoinProxmox {
+                            endpoint: endpoint.clone(),
+                            sha256: sha256.clone(),
+                            password,
+                            challenge,
+                        })
+                        .await?;
+                    if let Reply::ProxmoxAuth { view } = &reply {
+                        if let Some(c) = view["challenge"].as_str() {
+                            challenge = Some(c.to_owned());
+                            password =
+                                hidden("Proxmox MFA response (totp:123456 or recovery:CODE)")?
+                                    .context("MFA required")?;
+                            continue;
+                        }
+                    }
+                    client.display(&reply)?;
+                    break;
+                }
+            }
+        },
         Command::BootstrapKey => unreachable!("bootstrap handled locally"),
         Command::Users { action } => match action {
             Users::List => {
@@ -617,16 +673,32 @@ async fn app_login(
     let request = if let Some(key) = key {
         Request::AuthBootstrap {
             key,
-            username: name,
+            username: name.clone(),
             password,
         }
     } else {
         Request::AuthLogin {
-            username: name,
+            username: name.clone(),
             password,
         }
     };
-    match client.query(request).await? {
+    let mut reply = client.query(request).await?;
+    while let Reply::ProxmoxAuth { view } = &reply {
+        let challenge = view["challenge"]
+            .as_str()
+            .context("Unexpected Proxmox authentication response")?
+            .to_owned();
+        let password = hidden("Proxmox MFA response (totp:123456 or recovery:CODE)")?
+            .context("MFA required")?;
+        reply = client
+            .query(Request::AuthProxmox {
+                username: name.clone(),
+                password,
+                challenge: Some(challenge),
+            })
+            .await?;
+    }
+    match reply {
         Reply::AuthSession { token, user, .. } => {
             client.token = Some(token);
             eprintln!("Signed in as {} ({:?})", user.username, user.role);

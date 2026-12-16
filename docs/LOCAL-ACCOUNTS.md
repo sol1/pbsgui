@@ -1,8 +1,13 @@
 # Application accounts
 
-Web, desktop and CLI require a local PBSGui username and password. Windows pipe
+In local-password mode, web, desktop and CLI require a PBSGui username and password. Windows pipe
 permissions remain an additional restriction. The engine service and saved
 scheduler continue unattended; user sessions authorize interactive operations.
+
+Core 13 can instead use [Proxmox VE users and realms](PROXMOX-AUTH.md). After
+joining, local passwords and existing local password sessions are disabled.
+The only local fallback is `admin` with a CLI-generated, single-use recovery token.
+The remaining instructions on this page describe local-password mode.
 
 On first use, enter the existing access key, then create the master administrator.
 The key alone cannot open application data. For a CLI-only installation or a lost

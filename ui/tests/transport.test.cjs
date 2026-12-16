@@ -8,7 +8,8 @@ async function browser(responses = []) {
   const elements = new Map();
   const calls = [];
   const context = {
-    module: { exports: {} }, TextDecoder, Response, console,
+    module: { exports: {} }, TextDecoder, Response, console, URLSearchParams,
+    location:{origin:"https://pbsgui.example:8079",search:"",pathname:"/"},
     window: { addEventListener: (event, handler) => { handlers[event] = handler; }, dispatchEvent() {} },
     document: { body:{classList:{remove(){},add(){}}}, getElementById(id) {
       if (!elements.has(id)) elements.set(id, { classList: { remove() {}, add() {}, toggle() {} }, focus() {}, value: "" });
@@ -114,8 +115,9 @@ test("desktop transport authenticates and wraps data through the native adapter"
   assert.equal(context.window.pbsgui.webSettings,undefined);
   await context.window.pbsgui.invoke("list_jobs");
   assert.equal(calls[0].name,"app_auth");
-  assert.equal(calls[1].name,"app_request");
-  assert.equal(calls[1].args.request.request,"list_jobs");
+  assert.equal(calls[1].args.request.request,"auth_provider");
+  assert.equal(calls[2].name,"app_request");
+  assert.equal(calls[2].args.request.request,"list_jobs");
 });
 
 test("web settings use authenticated fixed routes rather than engine command forwarding", async () => {

@@ -39,6 +39,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Generate a single-use local admin token, valid for ten minutes. Run elevated.
+    AdminToken,
     /// Validate local service configuration without opening application data or changing services.
     CheckConfig,
     /// Print the initial master-setup key locally; unavailable after claiming.
@@ -150,6 +152,13 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
     } else {
         Command::Serve
     });
+    if matches!(&command, Command::AdminToken) {
+        println!(
+            "Local admin token (one use, expires in 10 minutes):\n{}",
+            pbsgui_core::recovery::Recovery::generate_local()?
+        );
+        return Ok(());
+    }
     if matches!(&command, Command::Configure) {
         eprintln!("Deployment: {}", deployment_version());
     }
@@ -162,7 +171,7 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         || (!accounts.initialized()?
             && matches!(&command, Command::ResetKey | Command::Service { .. }));
     if !machine_action && !bootstrap_action {
-        let user = config_sign_in(&accounts, args.username, args.password_file)?;
+        let user = config_sign_in(&accounts, args.username, args.password_file).await?;
         let admin_action = matches!(&command, Command::ResetKey | Command::Service { .. });
         let view_action = matches!(
             &command,
@@ -190,6 +199,7 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         eprintln!("Signed in: {} ({:?})", user.username, user.role);
     }
     match command {
+        Command::AdminToken => unreachable!(),
         Command::CheckConfig => {
             Config::load(&path)?.validate()?;
             println!("Local service configuration is valid.");
@@ -336,13 +346,18 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
     }
 }
 
-fn config_sign_in(
+async fn config_sign_in(
     accounts: &pbsgui_core::accounts::Store,
     name: Option<String>,
     password_file: Option<PathBuf>,
 ) -> anyhow::Result<pbsgui_core::accounts::User> {
     use std::io::IsTerminal;
-    if !accounts.initialized()? {
+    if !pbsgui_core::recovery::provider_configured()
+        && !pbsgui_core::config::config_dir()
+            .join("admin-recovery.json")
+            .exists()
+        && !accounts.initialized()?
+    {
         anyhow::ensure!(io::stdin().is_terminal(),"Create the master administrator interactively using pbsgui-config, or use pbsgui-cli with initial access-key/password files");
         println!("Initial access key: {}", accounts.setup_key()?);
         let key = rpassword::prompt_password("Enter initial access key: ")?;
@@ -379,6 +394,47 @@ fn config_sign_in(
             rpassword::prompt_password("Application password: ")?
         }
     };
+    if name == "admin"
+        && pbsgui_core::config::config_dir()
+            .join("admin-recovery.json")
+            .exists()
+    {
+        return pbsgui_core::recovery::console_login(&name, &password);
+    }
+    if pbsgui_core::recovery::provider_configured() {
+        use pbsgui_ipc::{Reply, Request};
+        let socket = pbsgui_ipc::socket_name(pbsgui_ipc::DEFAULT_SOCKET)?;
+        let mut request = Request::AuthLogin {
+            username: name.clone(),
+            password,
+        };
+        loop {
+            let mut result = None;
+            pbsgui_ipc::transport::send_request_async(socket.clone(), &request, |reply| {
+                result = Some(reply);
+                std::future::ready(true)
+            })
+            .await?;
+            match result.context("Engine did not respond")? {
+                Reply::AuthSession { user, .. } => return Ok(user),
+                Reply::ProxmoxAuth { view } => {
+                    let challenge = view["challenge"]
+                        .as_str()
+                        .context("Invalid MFA challenge")?
+                        .to_owned();
+                    request = Request::AuthProxmox {
+                        username: name.clone(),
+                        password: rpassword::prompt_password(
+                            "Proxmox MFA response (totp:123456 or recovery:CODE): ",
+                        )?,
+                        challenge: Some(challenge),
+                    };
+                }
+                Reply::Error { message } => anyhow::bail!("{message}"),
+                _ => anyhow::bail!("Engine did not confirm Proxmox authentication"),
+            }
+        }
+    }
     accounts.verify(&name, &password)
 }
 

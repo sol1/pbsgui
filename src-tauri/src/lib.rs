@@ -44,6 +44,10 @@ async fn app_auth(request: Request) -> Result<serde_json::Value, String> {
     let logout = matches!(&request, Request::AuthLogout);
     let request = match request {
         r @ (Request::AuthStatus
+        | Request::AuthProvider
+        | Request::AuthOpenIdStart { .. }
+        | Request::AuthOpenIdFinish { .. }
+        | Request::AuthProxmox { .. }
         | Request::AuthUnlock { .. }
         | Request::AuthLogin { .. }
         | Request::AuthBootstrap { .. }) => r,
@@ -62,6 +66,9 @@ async fn app_auth(request: Request) -> Result<serde_json::Value, String> {
         *APP_SESSION.lock().unwrap() = None;
     }
     match reply {
+        Reply::ProxmoxAuth { view } => {
+            Ok(serde_json::json!({"authenticated":false,"provider":view}))
+        }
         Reply::AuthSession {
             token,
             user,

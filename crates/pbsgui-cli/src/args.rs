@@ -37,6 +37,13 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Generate a one-use local admin token. Requires an elevated local terminal.
+    AdminToken,
+    /// Configure Proxmox VE authentication and application roles.
+    Proxmox {
+        #[command(subcommand)]
+        action: Proxmox,
+    },
     /// Print/create the initial key locally, only before master creation.
     BootstrapKey,
     Users {
@@ -110,6 +117,24 @@ pub enum Command {
     Request {
         #[arg(long)]
         file: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Proxmox {
+    Show,
+    Preview {
+        endpoint: String,
+    },
+    Join {
+        endpoint: String,
+        #[arg(long)]
+        sha256: String,
+    },
+    Role {
+        username: String,
+        #[arg(value_parser=["admin","config","read_only"])]
+        role: String,
     },
 }
 

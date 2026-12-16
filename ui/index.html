@@ -20,7 +20,7 @@
       </nav>
       <span class="spacer"></span>
       <span id="app-user" class="muted"></span>
-      <button id="app-users" class="hidden" type="button">Users</button>
+      <button id="app-users" class="hidden" type="button">Users / Authentication</button>
       <button id="app-password" class="hidden" type="button">Change password</button>
       <label class="display-mode">Appearance
         <select id="display-mode" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
@@ -722,16 +722,21 @@
           <p id="app-login-help">Sign in with your local application account.</p>
           <label id="app-key-label" class="hidden">Initial access key<input id="web-key" type="password" autocomplete="off" /></label>
           <div id="app-account-fields">
-            <label>Username<input id="app-username" autocomplete="username" maxlength="64" /></label>
-            <label>Password<input id="app-login-password" type="password" autocomplete="current-password" maxlength="256" /></label>
+            <label id="app-realm-label" class="hidden">Authentication realm<select id="app-realm"></select></label>
+            <label>Username<input id="app-username" autocomplete="username" maxlength="256" /></label>
+            <label><span id="app-password-label">Password</span><input id="app-login-password" type="password" autocomplete="current-password" maxlength="16384" /></label>
             <label id="app-confirm-label" class="hidden">Confirm master password<input id="app-confirm-password" type="password" autocomplete="new-password" maxlength="256" /></label>
           </div>
         <p id="web-login-error" role="alert"></p>
         <button id="web-login-submit" type="submit" class="primary">Sign in</button>
+        <button id="app-openid" type="button" class="hidden">Sign in with OpenID</button>
       </form>
     </div>
       <div id="app-users-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="app-users-title">
-        <div class="modal"><h2 id="app-users-title">Local users</h2><p>Admin runs backups/restores and manages users. Config edits settings, connections and jobs; scheduled jobs run automatically. Read-only can view.</p>
+        <div class="modal"><h2 id="app-users-title">Users and Proxmox authentication</h2><p>Admin runs backups/restores and manages users. Config edits settings, connections and jobs; scheduled jobs run automatically. Read-only can view.</p>
+          <details id="proxmox-setup"><summary>Connect to Proxmox VE</summary><p>Authenticate as root@pam to create the PBS-SQL-Backup access group and a group reader with read-only permissions. The root password is never saved. Local passwords are disabled after joining. Generate emergency admin tokens locally with pbsgui-config admin-token.</p>
+            <form id="proxmox-join-form"><label>Proxmox VE URL<input id="proxmox-endpoint" type="url" required placeholder="https://pve.example:8006" /></label><button id="proxmox-preview" type="button">Preview certificate</button><pre id="proxmox-certificate"></pre><label class="check"><input id="proxmox-trust" type="checkbox" required /> I verified and accept this certificate fingerprint</label><label><span id="proxmox-root-label">root@pam password (or authenticated Proxmox ticket)</span><input id="proxmox-root-password" type="password" autocomplete="off" required maxlength="16384" /></label><button type="submit">Connect to Proxmox</button></form><p id="proxmox-join-status" role="status"></p>
+          </details>
           <div id="app-users-list"></div>
           <form id="app-users-form"><label>Username<input id="app-edit-user" required autocomplete="off" maxlength="64" /></label><label>Role<select id="app-edit-role"><option value="read_only">Read-only</option><option value="config">Config</option><option value="admin">Admin</option></select></label><label>New password (required for new users; blank keeps existing)<input id="app-edit-password" type="password" autocomplete="new-password" maxlength="256" /></label><label class="check"><input id="app-edit-enabled" type="checkbox" checked /> Enabled</label><button type="submit">Save user</button></form>
           <p id="app-users-status" role="status"></p><button id="app-users-close" type="button">Close</button>

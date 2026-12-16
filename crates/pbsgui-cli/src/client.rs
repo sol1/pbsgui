@@ -146,6 +146,10 @@ impl Client {
             (
                 _,
                 request @ (Request::AuthStatus
+                | Request::AuthProvider
+                | Request::AuthOpenIdStart { .. }
+                | Request::AuthOpenIdFinish { .. }
+                | Request::AuthProxmox { .. }
                 | Request::AuthUnlock { .. }
                 | Request::AuthLogin { .. }
                 | Request::AuthBootstrap { .. }),

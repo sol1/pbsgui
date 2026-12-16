@@ -16,12 +16,15 @@
     "generate_encryption_key", "import_encryption_key", "get_encryption_key", "clear_encryption_key",
     "get_notifications", "save_notifications", "get_metrics", "save_metrics", "test_notification",
     "list_users", "save_user", "delete_user", "change_password",
+    "get_proxmox_auth", "preview_proxmox_certificate", "join_proxmox", "set_proxmox_role",
     "sql_provision_preview", "sql_provision_apply", "check_sql_backup", "list_sql_pending",
   ]);
   let loginPending;
   let firstLogin;
   let initialized = true;
   let setupKey = null;
+  let provider = null;
+  let mfaChallenge = null;
   const ready = new Promise((resolve) => { firstLogin = resolve; });
 
   async function api(path, options = {}) {
@@ -30,10 +33,10 @@
       if (options.method === "DELETE") { await native.invoke("app_auth", {request:{request:"auth_logout"}}); return new Response(null,{status:204}); }
       if (options.method === "POST") {
         const value=JSON.parse(options.body); const action=value.action || "login";
-        const request=action==="unlock"?{request:"auth_unlock",key:value.key}:action==="bootstrap"?{request:"auth_bootstrap",key:value.key,username:value.username,password:value.password}:{request:"auth_login",username:value.username,password:value.password};
+        const request=action==="provider"?{request:"auth_provider"}:action==="proxmox"?{request:"auth_proxmox",username:value.username,password:value.password,challenge:value.challenge||null}:action==="unlock"?{request:"auth_unlock",key:value.key}:action==="bootstrap"?{request:"auth_bootstrap",key:value.key,username:value.username,password:value.password}:{request:"auth_login",username:value.username,password:value.password};
         result=await native.invoke("app_auth",{request});
       } else {
-        try {result=await native.invoke("app_auth",{request:{request:"auth_whoami"}});} catch {result=await native.invoke("app_auth",{request:{request:"auth_status"}});}
+        try {result=await native.invoke("app_auth",{request:{request:"auth_whoami"}});} catch {result=await native.invoke("app_auth",{request:{request:"auth_status"}});}const p=await native.invoke("app_auth",{request:{request:"auth_provider"}});result.provider=p.provider;
       }
       return new Response(JSON.stringify(result));
     }
@@ -60,7 +63,11 @@
     document.getElementById("app-key-label").classList.toggle("hidden",!unlocking);
     document.getElementById("app-account-fields").classList.toggle("hidden",unlocking);
     document.getElementById("app-confirm-label").classList.toggle("hidden",initialized);
-    document.getElementById("app-login-help").textContent=unlocking?"Enter the initial access key from pbsgui-config to begin master administrator setup.":!initialized?"Create the master administrator. A username and password are required before application access.":"Sign in with your local application username and password.";
+    document.getElementById("app-login-help").textContent=mfaChallenge?"Enter your Proxmox MFA response, for example totp:123456 or recovery:CODE. For security-key realms, use a fully authenticated Proxmox session ticket.":provider?.enabled?"Sign in through Proxmox VE. Membership in PBS-SQL-Backup is required. Local admin accepts only a CLI-generated one-use token. OpenID and security-key users can use a fully authenticated Proxmox ticket as the password.":unlocking?"Enter the initial access key from pbsgui-config, or generate a one-use admin token locally to begin Proxmox setup.":!initialized?"Create the master administrator. A username and password are required before application access.":"Sign in with your application username and password, or a CLI-generated admin token.";
+    document.getElementById("app-password-label").textContent=mfaChallenge?"MFA response":provider?.enabled?"Password, Proxmox ticket, or local admin token":"Password or admin token";
+    document.getElementById("app-realm-label").classList.toggle("hidden",!provider?.enabled);
+    const selectedRealm=document.getElementById("app-realm").value;
+    document.getElementById("app-openid").classList.toggle("hidden",!!native || !provider?.realms?.some(r=>r.realm===selectedRealm && r.type==="openid"));
     document.getElementById("web-login-title").textContent=initialized?"Sign in to PBSGui":"Set up PBSGui";
     document.getElementById("web-login-submit").textContent=unlocking?"Continue":!initialized?"Create master administrator":"Sign in";
     document.getElementById(unlocking?"web-key":"app-username").focus();
@@ -78,12 +85,18 @@
               await api("/api/session",{method:"POST",body:JSON.stringify({action:"unlock",key:key.value})});
               setupKey=key.value;key.value="";showLogin();return;
             }
-            const username=document.getElementById("app-username").value.trim();
+            let username=document.getElementById("app-username").value.trim();
+            const realm=document.getElementById("app-realm").value;
+            if(provider?.enabled && realm && !username.includes("@"))username+=`@${realm}`;
+            if(((provider?.enabled && username!=="admin") || username.includes("@")) && !native && location.protocol!=="https:")throw new Error("Proxmox sign-in requires HTTPS. Enable TLS with pbsgui-config before entering Proxmox credentials.");
             const password=document.getElementById("app-login-password").value;
             if (!username || !password) throw new Error("Enter username and password.");
             if (!initialized && password!==document.getElementById("app-confirm-password").value) throw new Error("Passwords do not match.");
-            const response=await api("/api/session", { method: "POST", body: JSON.stringify({ action:initialized?"login":"bootstrap", key:setupKey||"",username,password }) });
-            const state=await response.json(); if (!state.authenticated || !state.user) throw new Error("Username/password sign-in was not confirmed.");
+            const response=await api("/api/session", { method: "POST", body: JSON.stringify({ action:provider?.enabled && username!=="admin"?"proxmox":initialized?"login":"bootstrap", key:setupKey||"",username,password,challenge:mfaChallenge }) });
+            const state=await response.json();
+            if(state.provider?.mfa_required){mfaChallenge=state.provider.challenge;document.getElementById("app-login-password").value="";showLogin();return;}
+            if (!state.authenticated || !state.user) throw new Error("Sign-in was not confirmed.");
+            mfaChallenge=null;
             window.pbsgui.user=state.user; initialized=true;setupKey=null;
             document.getElementById("app-login-password").value="";document.getElementById("app-confirm-password").value="";
             key.value = "";
@@ -93,7 +106,7 @@
             firstLogin();
             resolve();
             window.dispatchEvent(new Event("pbsgui-signed-in"));
-          } catch (e) { key.value = ""; error.textContent = e?.message || String(e); }
+          } catch (e) { key.value = ""; document.getElementById("app-login-password").value=""; error.textContent = e?.message || String(e); }
           finally { submit.disabled = false; }
         };
       });
@@ -129,6 +142,7 @@
       case "pbs_servers": return reply.servers;
       case "users": return reply.users;
       case "auth_user": return reply.user;
+      case "proxmox_auth": return reply.view;
       case "sql_provision_preview": return reply.view;
       case "sql_provisioned": return reply;
       case "sql_pending": return reply.operations;
@@ -154,6 +168,7 @@
   }
 
   async function invoke(command, args = {}) {
+    if(!native && command==="join_proxmox" && location.protocol!=="https:")throw new Error("Proxmox setup requires HTTPS. Enable TLS with pbsgui-config before entering root credentials.");
     await ready;
     if (loginPending) await loginPending;
     if (native) {
@@ -261,12 +276,17 @@
   // Exposed only in the Node test VM, never on a real browser window.
   if (typeof module !== "undefined") module.exports = { requestFor, resultFor, invoke, webSettings };
   window.addEventListener("DOMContentLoaded", async () => {
+    document.getElementById("app-openid").onclick=async()=>{try{const realm=document.getElementById("app-realm").value;const redirect_url=location.origin;const result=await (await api("/api/session",{method:"POST",body:JSON.stringify({action:"openid_start",realm,redirect_url})})).json();const flow=result.provider;if(!flow?.url||!flow.state)throw new Error("Proxmox did not start OpenID authentication.");sessionStorage.setItem("pbsgui-oidc",JSON.stringify({state:flow.state,redirect_url,created:Date.now()}));location.assign(flow.url);}catch(error){document.getElementById("web-login-error").textContent=String(error);}};
     document.getElementById("web-signout").classList.remove("hidden");
     document.getElementById("web-signout").onclick = async () => {
       try { await window.pbsgui.signOut(); }
       catch (error) { document.getElementById("web-login-error").textContent = error.message; showLogin(); }
     };
-    try { const state=await (await api("/api/session")).json(); if (state.authenticated && state.user) {window.pbsgui.user=state.user;document.body.classList.remove("app-locked");firstLogin();}else{initialized=state.initialized!==false;showLogin();} }
+    try {
+      if(!native){const params=new URLSearchParams(location.search);if(params.has("code")||params.has("state")){const stored=sessionStorage.getItem("pbsgui-oidc");sessionStorage.removeItem("pbsgui-oidc");history.replaceState(null,"",location.pathname);const flow=stored?JSON.parse(stored):null;if(!flow || flow.state!==params.get("state") || flow.redirect_url!==location.origin || !Number.isFinite(flow.created) || Date.now()<flow.created || Date.now()-flow.created>600000)throw new Error("OpenID sign-in state is missing or expired. Start sign-in again.");await api("/api/session",{method:"POST",body:JSON.stringify({action:"openid_finish",state:flow.state,code:params.get("code"),redirect_url:flow.redirect_url})});}}
+      const state=await (await api("/api/session")).json();provider=state.provider||null;window.pbsgui.provider=provider;
+      if(provider?.enabled){const select=document.getElementById("app-realm");select.replaceChildren();for(const realm of provider.realms||[]){const option=document.createElement("option");option.value=realm.realm;option.textContent=`${realm.realm} (${realm.type})`;select.append(option);}const local=document.createElement("option");local.value="";local.textContent="Local admin recovery";select.append(local);select.onchange=()=>{mfaChallenge=null;document.getElementById("app-login-password").value="";showLogin();};}
+      if (state.authenticated && state.user) {window.pbsgui.user=state.user;document.body.classList.remove("app-locked");firstLogin();}else{initialized=state.initialized!==false;showLogin();} }
     catch (error) { document.getElementById("web-login-error").textContent=String(error);showLogin(); }
   });
 })();
