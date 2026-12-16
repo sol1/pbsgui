@@ -197,7 +197,10 @@ impl Auth {
                 view: serde_json::json!({"mfa_required":true,"challenge":result["ticket"]}),
             });
         }
-        let user = crate::proxmox_auth::authorize(&p, username).await?;
+        let principal = result["username"]
+            .as_str()
+            .context("Proxmox did not return an identity")?;
+        let user = crate::proxmox_auth::authorize(&p, principal).await?;
         self.issue(
             user,
             Identity::Proxmox {

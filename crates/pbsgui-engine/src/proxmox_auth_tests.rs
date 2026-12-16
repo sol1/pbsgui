@@ -51,7 +51,12 @@ async fn pinned_proxmox_login_preserves_mfa_and_enforces_live_group_membership()
                     let fields: BTreeMap<_, _> =
                         url::form_urlencoded::parse(&body).into_owned().collect();
                     let (status, data) = if header.starts_with("POST /api2/json/access/ticket ") {
-                        let username = fields.get("username").unwrap();
+                        let supplied = fields.get("username").unwrap();
+                        let username = if supplied.eq_ignore_ascii_case("operator@pam") {
+                            "operator@pam"
+                        } else {
+                            supplied.as_str()
+                        };
                         match fields.get("password").map(String::as_str) {
                             Some("fixture-password") => (
                                 200,
@@ -122,6 +127,10 @@ async fn pinned_proxmox_login_preserves_mfa_and_enforces_live_group_membership()
         .await
         .unwrap();
     assert!(needs_mfa(&challenge));
+    let canonical = ticket(&p, "OPERATOR@pam", "fixture-password", None)
+        .await
+        .unwrap();
+    assert_eq!(canonical["username"], "operator@pam");
     assert!(ticket(&p, "operator@pam", "totp:123456", None)
         .await
         .is_err());

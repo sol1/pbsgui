@@ -185,9 +185,14 @@ pub async fn ticket(
         false,
     )
     .await?;
+    let principal = data["username"]
+        .as_str()
+        .context("Proxmox did not return an authenticated identity")?;
     ensure!(
-        data["username"].as_str() == Some(username),
-        "Proxmox authenticated a different identity"
+        (1..=256).contains(&principal.len())
+            && principal.contains('@')
+            && !principal.chars().any(char::is_control),
+        "Proxmox returned an invalid identity"
     );
     ensure!(
         data["ticket"].as_str().is_some(),
@@ -344,6 +349,10 @@ pub async fn join(
         roles: BTreeMap::from([("root@pam".into(), UserRole::Admin)]),
     };
     let auth = ticket(&p, "root@pam", password, challenge).await?;
+    ensure!(
+        auth["username"].as_str() == Some("root@pam"),
+        "Joining requires authentication as root@pam"
+    );
     if needs_mfa(&auth) {
         return Ok(json!({"challenge":auth["ticket"],"mfa_required":true}));
     }
