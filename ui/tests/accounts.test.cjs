@@ -1,4 +1,15 @@
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
+test("desktop sign-in displays native string errors and keeps the application locked",async()=>{
+ const handlers={},elements=new Map();let locked=true;
+ const el=id=>{if(!elements.has(id))elements.set(id,{classList:{add(){},remove(){},toggle(){}},focus(){},value:""});return elements.get(id);};
+ const context={Response,TextDecoder,Event,window:{addEventListener:(e,h)=>handlers[e]=h,dispatchEvent(){},__TAURI__:{core:{invoke:async(_name,args)=>{
+  if(args.request.request==="auth_login")return Promise.reject("Invalid username or password");
+  return {authenticated:false,initialized:true};
+ }}}},document:{getElementById:el,body:{classList:{add(){locked=true;},remove(){locked=false;}}}}};
+ vm.runInNewContext(fs.readFileSync(require.resolve("../transport.js"),"utf8"),context);await handlers.DOMContentLoaded();
+ el("app-username").value="operator";el("app-login-password").value="wrong fixture password";await el("web-login-form").onsubmit({preventDefault(){}});
+ assert.match(el("web-login-error").textContent,/Invalid username or password/);assert.equal(locked,true);
+});
 test("initial key unlock keeps application requests blocked until master credentials are created",async()=>{
  const handlers={},elements=new Map(),calls=[];
  const el=id=>{if(!elements.has(id))elements.set(id,{classList:{add(){},remove(){},toggle(){}},focus(){},value:""});return elements.get(id);};
