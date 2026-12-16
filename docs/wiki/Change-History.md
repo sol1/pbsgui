@@ -3,6 +3,17 @@
 These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
 This page describes implementation and test evidence, not a production deployment.
 
+Core 13 adds Proxmox VE realm sign-in across web, desktop and CLI. Root PAM setup
+pins the server certificate and creates PBS-SQL-Backup plus a scoped group reader;
+root passwords are not saved. Members default to Read-only, with explicit Config
+and Admin mappings. Protected requests revalidate tickets and membership. Web
+OpenID uses a bound callback flow; TOTP/recovery challenges remain enforced.
+Desktop/CLI OpenID and browser-bound security-key users can use a fully completed
+Proxmox ticket. Local admin recovery uses only a CLI-generated, ten-minute,
+single-use token; rotation revokes earlier recovery sessions. Automated fixtures
+cover pinned TLS, MFA, group removal, OpenID state and concurrent token consumption.
+Live Proxmox realms and MFA still require environment qualification.
+
 Core 12 adds a separate SQL-host service installer/ZIP and a Backup Services
 management page. Agents connect outbound with pinned TLS and per-device
 credentials, without a local UI, application IPC listener or scheduler.

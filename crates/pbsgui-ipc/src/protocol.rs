@@ -656,6 +656,37 @@ pub enum Request {
     },
     ListSqlPending,
     AuthStatus,
+    AuthProvider,
+    AuthOpenIdStart {
+        realm: String,
+        redirect_url: String,
+    },
+    AuthOpenIdFinish {
+        state: String,
+        code: String,
+        redirect_url: String,
+    },
+    AuthProxmox {
+        username: String,
+        password: String,
+        #[serde(default)]
+        challenge: Option<String>,
+    },
+    GetProxmoxAuth,
+    PreviewProxmoxCertificate {
+        endpoint: String,
+    },
+    JoinProxmox {
+        endpoint: String,
+        sha256: String,
+        password: String,
+        #[serde(default)]
+        challenge: Option<String>,
+    },
+    SetProxmoxRole {
+        username: String,
+        role: crate::UserRole,
+    },
     AuthUnlock {
         key: String,
     },
@@ -973,6 +1004,9 @@ pub enum Reply {
     AuthStatus {
         initialized: bool,
     },
+    ProxmoxAuth {
+        view: serde_json::Value,
+    },
     AuthSession {
         token: String,
         user: crate::LocalUser,
@@ -1105,6 +1139,7 @@ impl Reply {
                 | Reply::SqlProvisioned { .. }
                 | Reply::SqlPending { .. }
                 | Reply::AuthStatus { .. }
+                | Reply::ProxmoxAuth { .. }
                 | Reply::AuthSession { .. }
                 | Reply::AuthUser { .. }
                 | Reply::Users { .. }

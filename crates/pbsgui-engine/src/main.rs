@@ -39,6 +39,7 @@ mod test_tls;
 // the default profile (its own identity), so behavior is identical.
 #[cfg(not(test))]
 pub(crate) use pbsgui_core::{config, secrets, signed};
+mod proxmox_auth;
 
 use std::sync::Arc;
 
@@ -55,6 +56,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Generate a single-use local admin token, valid for ten minutes. Run elevated.
+    AdminToken,
     /// Prepare a service-only SQL host. Enrollment credentials are read from a file, never arguments.
     ServiceSetup {
         #[arg(long)]
@@ -155,6 +158,13 @@ async fn main() -> anyhow::Result<()> {
         apply_worker_limit();
     }
     match command {
+        Command::AdminToken => {
+            println!(
+                "Local admin token (one use, expires in 10 minutes):\n{}",
+                pbsgui_core::recovery::Recovery::generate_local()?
+            );
+            Ok(())
+        }
         Command::SqlProvision { socket } => sql::provision_cli::run(&socket).await,
         Command::Serve {
             socket,

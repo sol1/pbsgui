@@ -257,6 +257,11 @@ fn parse_fingerprint(fp: &str) -> Result<[u8; 32]> {
 /// PBS trust model. Public so the engine's relay agent pins its proxy the same
 /// way this client pins PBS.
 pub fn tls_connector(fingerprint: &str) -> Result<TlsConnector> {
+    Ok(TlsConnector::from(pinned_tls_config(fingerprint)?))
+}
+
+/// Shared certificate-pinned configuration for authenticated HTTPS clients.
+pub fn pinned_tls_config(fingerprint: &str) -> Result<Arc<ClientConfig>> {
     let provider = rustls::crypto::aws_lc_rs::default_provider();
     let algs = provider.signature_verification_algorithms;
     let verifier = PinnedVerifier {
@@ -269,7 +274,7 @@ pub fn tls_connector(fingerprint: &str) -> Result<TlsConnector> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+    Ok(Arc::new(config))
 }
 
 #[derive(Debug)]

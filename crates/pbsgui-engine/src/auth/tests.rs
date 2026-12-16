@@ -1,4 +1,78 @@
 use super::*;
+#[tokio::test]
+async fn one_use_recovery_admin_does_not_need_a_local_password_record_and_rotation_revokes_it() {
+    let f = Fixture::new();
+    let token = pbsgui_core::accounts::random_secret();
+    let path = f._dir.path().join("admin-recovery.json");
+    let record = serde_json::json!({"version":1,"generation":"first","hash":digest(&token),"expires":u64::MAX,"consumed":false});
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(matches!(
+        f.call(Request::AuthStatus).await,
+        Reply::AuthStatus { initialized: true }
+    ));
+    let session = match f
+        .call(Request::AuthLogin {
+            username: "admin".into(),
+            password: token.clone(),
+        })
+        .await
+    {
+        Reply::AuthSession { token, user, .. } => {
+            assert_eq!(user.role, UserRole::Admin);
+            token
+        }
+        r => panic!("{r:?}"),
+    };
+    assert!(matches!(
+        f.call(Request::AuthLogin {
+            username: "admin".into(),
+            password: token
+        })
+        .await,
+        Reply::Error { .. }
+    ));
+    assert!(matches!(
+        f.send(&session, Request::ListJobs).await,
+        Reply::Jobs { .. }
+    ));
+    let mut rotated = record;
+    rotated["generation"] = "second".into();
+    std::fs::write(path, serde_json::to_vec(&rotated).unwrap()).unwrap();
+    assert!(matches!(
+        f.send(&session, Request::ListJobs).await,
+        Reply::Error { .. }
+    ));
+}
+#[test]
+fn only_admin_can_join_proxmox_and_assign_application_roles() {
+    for request in [
+        Request::GetProxmoxAuth,
+        Request::JoinProxmox {
+            endpoint: "https://pve:8006".into(),
+            sha256: "a".repeat(64),
+            password: "fixture".into(),
+            challenge: None,
+        },
+        Request::SetProxmoxRole {
+            username: "user@pam".into(),
+            role: UserRole::Admin,
+        },
+    ] {
+        assert!(allowed(UserRole::Admin, &request));
+        assert!(!allowed(UserRole::Config, &request));
+        assert!(!allowed(UserRole::ReadOnly, &request));
+    }
+    for role in [UserRole::Admin, UserRole::Config, UserRole::ReadOnly] {
+        assert!(!allowed(
+            role,
+            &Request::AuthProxmox {
+                username: "user@pam".into(),
+                password: "fixture".into(),
+                challenge: None
+            }
+        ));
+    }
+}
 #[test]
 fn service_enrollment_requires_admin_while_config_can_manage_setup_and_readonly_can_view() {
     let enroll = Request::EnrollBackupService {
@@ -246,7 +320,7 @@ async fn role_revision_expiry_restart_and_rate_limit_fail_closed() {
         Reply::Error { .. }
     ));
     let other = Auth::with_store(f.auth.store.clone());
-    assert!(other.validate(&admin).is_err());
+    assert!(other.validate(&admin).await.is_err());
     for _ in 0..9 {
         let _ = f
             .call(Request::AuthLogin {

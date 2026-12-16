@@ -17,4 +17,5 @@
 [Development source]({{repo}}/tree/{{branch}}) · [Build artifacts]({{repo}}/actions/workflows/headless.yml)
 
 - [Local accounts and roles](Local-Accounts)
+- [Proxmox VE sign-in](Proxmox-Authentication)
 - [SQL credentials and native staging](SQL-Credentials)

@@ -9,7 +9,7 @@
 pub mod protocol;
 pub mod provision_helper;
 pub mod transport;
-pub use pbsgui_core::accounts;
+pub use pbsgui_core::{accounts, recovery};
 
 pub use pbsgui_core::accounts::{Role as UserRole, User as LocalUser};
 pub use protocol::{

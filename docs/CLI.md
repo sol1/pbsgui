@@ -1,12 +1,13 @@
 # Complete terminal interface
 
 
-Core 9: see [local accounts and role setup](LOCAL-ACCOUNTS.md) and
+Core 13 supports [Proxmox VE sign-in and one-use local admin recovery](PROXMOX-AUTH.md).
+Use `pbsgui-cli admin-token` locally from an elevated terminal to generate a token.
+See also [SQL-host backup services](SERVICE.md) and
 [native SQL staging, restricted credentials and agent-free Always On](SQL-CREDENTIALS.md).
-Core 9 is an expedited test release; full standard verification is deferred to Core 10.
 
 `pbsgui-cli.exe` is a native console interface to the backup engine. It needs no
-browser, WebView2 or web listener. Application username/password is required.
+browser, WebView2 or web listener. Application authentication is required.
 Initial master setup uses the access key; it never grants data access alone. It uses the same protected local
 named pipe as the desktop/web clients. Run it from an elevated console on the backup
 server; the engine service must be running. Jobs, connections, credentials and

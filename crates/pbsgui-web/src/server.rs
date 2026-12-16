@@ -292,9 +292,25 @@ struct Login {
     username: String,
     #[serde(default)]
     password: String,
+    #[serde(default)]
+    challenge: Option<String>,
+    #[serde(default)]
+    realm: String,
+    #[serde(default)]
+    redirect_url: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    code: String,
 }
 
 async fn login(State(app): State<App>, Json(login): Json<Login>) -> Response {
+    if !app.config.enforce_tls && login.username.contains('@') {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Proxmox sign-in requires HTTPS; enable TLS using pbsgui-config or sign in locally.",
+        );
+    }
     {
         let mut auth = app.auth.lock().unwrap();
         if auth.window.elapsed() >= Duration::from_secs(60) {
@@ -310,6 +326,29 @@ async fn login(State(app): State<App>, Json(login): Json<Login>) -> Response {
         auth.attempts += 1;
     }
     let request = match login.action.as_str() {
+        "openid_start" | "openid_finish" if !app.config.enforce_tls => {
+            return error(StatusCode::FORBIDDEN, "OpenID sign-in requires HTTPS")
+        }
+        "openid_start" => EngineRequest::AuthOpenIdStart {
+            realm: login.realm,
+            redirect_url: login.redirect_url,
+        },
+        "openid_finish" => EngineRequest::AuthOpenIdFinish {
+            state: login.state,
+            code: login.code,
+            redirect_url: login.redirect_url,
+        },
+        "provider" => EngineRequest::AuthProvider,
+        "proxmox" => {
+            if !app.config.enforce_tls {
+                return error(StatusCode::FORBIDDEN,"Proxmox sign-in requires HTTPS. Enable TLS using pbsgui-config, or use the local desktop/CLI.");
+            }
+            EngineRequest::AuthProxmox {
+                username: login.username,
+                password: login.password,
+                challenge: login.challenge,
+            }
+        }
         "unlock" => EngineRequest::AuthUnlock { key: login.key },
         "bootstrap" => EngineRequest::AuthBootstrap {
             key: login.key,
@@ -327,6 +366,9 @@ async fn login(State(app): State<App>, Json(login): Json<Login>) -> Response {
         Err(message) => return error(StatusCode::UNAUTHORIZED, &message),
     };
     let (engine_token, user) = match reply {
+        Reply::ProxmoxAuth { view } => {
+            return Json(json!({"authenticated":false,"provider":view})).into_response()
+        }
         Reply::AuthStatus { initialized: false } => {
             return Json(json!({"authenticated":false,"initialized":false,"setup":true}))
                 .into_response()
@@ -396,11 +438,20 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse
 
 async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
     if let Ok(user) = current_user(&app, &headers).await {
-        return Json(json!({"authenticated":true,"user":user})).into_response();
+        let provider = match engine_query(&app, EngineRequest::AuthProvider).await {
+            Ok(Reply::ProxmoxAuth { view }) => view,
+            _ => serde_json::Value::Null,
+        };
+        return Json(json!({"authenticated":true,"user":user,"provider":provider})).into_response();
     }
     match engine_query(&app, EngineRequest::AuthStatus).await {
         Ok(Reply::AuthStatus { initialized }) => {
-            Json(json!({"authenticated":false,"initialized":initialized})).into_response()
+            let provider = match engine_query(&app, EngineRequest::AuthProvider).await {
+                Ok(Reply::ProxmoxAuth { view }) => view,
+                _ => serde_json::Value::Null,
+            };
+            Json(json!({"authenticated":false,"initialized":initialized,"provider":provider}))
+                .into_response()
         }
         Ok(_) => error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -452,6 +503,7 @@ async fn engine_request(
             &request,
             EngineRequest::SqlProvisionPreview { .. }
                 | EngineRequest::EnrollBackupService { .. }
+                | EngineRequest::JoinProxmox { .. }
                 | EngineRequest::SqlProvisionApply { .. }
                 | EngineRequest::RestoreSql { .. }
         )

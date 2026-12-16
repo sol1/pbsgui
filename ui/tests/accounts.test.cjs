@@ -13,7 +13,7 @@ test("desktop sign-in displays native string errors and keeps the application lo
 test("initial key unlock keeps application requests blocked until master credentials are created",async()=>{
  const handlers={},elements=new Map(),calls=[];
  const el=id=>{if(!elements.has(id))elements.set(id,{classList:{add(){},remove(){},toggle(){}},focus(){},value:""});return elements.get(id);};
- const context={Response,TextDecoder,Event,window:{addEventListener:(e,h)=>handlers[e]=h,dispatchEvent(){}},document:{getElementById:el,body:{classList:{add(){},remove(){}}}},fetch:async(url,options={})=>{
+ const context={Response,TextDecoder,Event,URLSearchParams,location:{origin:"https://app.example",search:"",pathname:"/"},window:{addEventListener:(e,h)=>handlers[e]=h,dispatchEvent(){}},document:{getElementById:el,body:{classList:{add(){},remove(){}}}},fetch:async(url,options={})=>{
   calls.push({url,options});
   if(url==="/api/session"&&!options.method)return new Response('{"authenticated":false,"initialized":false}');
   if(url==="/api/session"){const value=JSON.parse(options.body);return new Response(JSON.stringify(value.action==="unlock"?{authenticated:false,initialized:false}:{authenticated:true,user:{username:"master",role:"admin"}}));}

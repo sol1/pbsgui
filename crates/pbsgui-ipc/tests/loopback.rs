@@ -8,6 +8,14 @@ use pbsgui_ipc::{Job, JobDestination, JobSource, Reply, Request, Schedule};
 async fn demo_handler(request: Request, mut responder: Responder) {
     match request {
         Request::AuthStatus
+        | Request::AuthProvider
+        | Request::AuthOpenIdStart { .. }
+        | Request::AuthOpenIdFinish { .. }
+        | Request::AuthProxmox { .. }
+        | Request::GetProxmoxAuth
+        | Request::PreviewProxmoxCertificate { .. }
+        | Request::JoinProxmox { .. }
+        | Request::SetProxmoxRole { .. }
         | Request::AuthUnlock { .. }
         | Request::AuthLogin { .. }
         | Request::AuthBootstrap { .. }

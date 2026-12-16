@@ -72,3 +72,15 @@ Manage enrollment, approved staging configuration, status and backup jobs from
 PBSGui. Remote restart, upgrade and uninstall are explicitly outside this scope.
 Agent-free Always On remains available. TLS-enabled web listeners redirect plain
 HTTP to HTTPS on the same configured port, without adding another firewall rule.
+
+## Core 13
+
+Authenticate application users through Proxmox VE realms after a root@pam setup
+step. Create PBS-SQL-Backup (description: PBS SQL Backup) as the application access
+group; members default to Read-only, with explicit Config/Admin mappings. Preserve
+MFA and require HTTPS for web credential entry. Keep root passwords out of saved
+configuration and provision only a scoped read-only group-reader credential.
+Local admin uses a CLI-generated, ten-minute, single-use recovery token. Joining
+disables permanent local passwords and existing local password sessions. Web
+OpenID redirects use bound state; desktop/CLI OpenID and browser-bound security
+keys can use fully authenticated Proxmox tickets. Run normal verification gates.
