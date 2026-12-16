@@ -42,6 +42,10 @@ pub struct SqlBackupMeta {
     /// this was captured; such backups fall back to a buffered restore when renamed).
     #[serde(default)]
     pub files: Vec<SqlBackupFile>,
+    #[serde(default)]
+    pub recovery_fork_guid: String,
+    #[serde(default)]
+    pub family_guid: String,
 }
 
 impl SqlBackupMeta {
@@ -86,11 +90,31 @@ pub fn select_chain(items: &[ChainItem], target: i64) -> Vec<ChainItem> {
     let mut logs: Vec<&ChainItem> = items
         .iter()
         .filter(|i| i.meta.is_log() && parse_lsn(&i.meta.last_lsn) > base_lsn)
+        .filter(|i| {
+            full.meta.recovery_fork_guid.is_empty()
+                || i.meta.recovery_fork_guid.is_empty()
+                || full.meta.recovery_fork_guid == i.meta.recovery_fork_guid
+        })
+        .filter(|i| {
+            full.meta.family_guid.is_empty()
+                || i.meta.family_guid.is_empty()
+                || full.meta.family_guid == i.meta.family_guid
+        })
         .collect();
     logs.sort_by_key(|i| parse_lsn(&i.meta.first_lsn));
 
     let mut chain = vec![full.clone()];
+    let mut covered_lsn = base_lsn;
     for log in logs {
+        let first = parse_lsn(&log.meta.first_lsn);
+        let last = parse_lsn(&log.meta.last_lsn);
+        if last <= covered_lsn {
+            continue;
+        }
+        if first == 0 || first > covered_lsn {
+            break;
+        } // A missing log must fail before RESTORE WITH REPLACE.
+        covered_lsn = last;
         chain.push(log.clone());
         // Stop once a log carries the database to or past the target; STOPAT then
         // trims it to the exact moment.
@@ -127,6 +151,8 @@ mod tests {
                 last_lsn: last.into(),
                 database_backup_lsn: String::new(),
                 files: Vec::new(),
+                recovery_fork_guid: String::new(),
+                family_guid: String::new(),
             },
         }
     }
@@ -140,10 +166,37 @@ mod tests {
                 last_lsn: last.into(),
                 database_backup_lsn: String::new(),
                 files: Vec::new(),
+                recovery_fork_guid: String::new(),
+                family_guid: String::new(),
             },
         }
     }
 
+    #[test]
+    fn missing_log_or_wrong_recovery_fork_never_claims_a_recoverable_target() {
+        let items = vec![
+            full(100, "10", "20"),
+            log(110, "20", "30"),
+            log(130, "40", "50"),
+        ];
+        let chain = select_chain(&items, 125);
+        assert_eq!(chain.len(), 2);
+        assert!(!chain_covers(&chain, 125));
+        let mut base = full(100, "10", "20");
+        base.meta.recovery_fork_guid = "fork-a".into();
+        base.meta.family_guid = "family-a".into();
+        let mut wrong = log(110, "20", "30");
+        wrong.meta.recovery_fork_guid = "fork-b".into();
+        wrong.meta.family_guid = "family-a".into();
+        assert!(!chain_covers(
+            &select_chain(&[base.clone(), wrong], 105),
+            105
+        ));
+        let mut wrong = log(110, "20", "30");
+        wrong.meta.recovery_fork_guid = "fork-a".into();
+        wrong.meta.family_guid = "other-family".into();
+        assert!(!chain_covers(&select_chain(&[base, wrong], 105), 105));
+    }
     #[test]
     fn picks_latest_full_then_logs_to_target() {
         let items = vec![

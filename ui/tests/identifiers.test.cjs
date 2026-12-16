@@ -21,7 +21,7 @@ function frontend(crypto = { getRandomValues: (bytes) => webcrypto.getRandomValu
   }
   const context = vm.createContext({
     crypto,
-    window: { addEventListener() {}, pbsgui: {
+    window: { SqlNative:{fields:()=>({staging:null,replicas:[]}),open(){},clear(){}}, addEventListener() {}, pbsgui: {
       invoke: async (name, args) => {
         calls.push({ name, args });
         if (name === "generate_encryption_key") return { fingerprint: "fixture", key: "fixture-key" };

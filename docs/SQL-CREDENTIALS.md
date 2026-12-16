@@ -83,7 +83,9 @@ pbsgui-engine relay staging --directory C:\PBSGuiSqlStaging --writer 'DOMAIN\Sql
 Apply/review the printed ACL commands locally. Assign the matching relay agent to
 the anchor or replica endpoint. The agent's locally configured root is
 authoritative; a proxy can request only canonical operation UUID `.bak`/`.trn`
-files, never arbitrary paths. SQL/PBS passwords remain on the proxy. File transfers
+files, never arbitrary paths. SQL/PBS passwords remain on the proxy. The engine
+checks the registered relay hostname against the physical SQL host before starting
+a native backup, preventing an incorrect relay mapping from staging on another node. File transfers
 require a complete stream and a matching size/SHA-256 before finalization.
 
 ## Recovery and readiness
@@ -100,6 +102,13 @@ pbsgui-cli sql pending
 pbsgui-cli sql readiness CONNECTION_ID --database Example
 pbsgui-cli jobs run JOB_ID
 ```
+
+When a password or SQL certificate changes, save the replacement password or
+preview/accept the new certificate on the existing connection. Core 10 permits
+these recovery updates while pending; it preserves the endpoint, login identity,
+staging paths, database scope and replica mapping. Reconciliation uses the newly
+reviewed pin. Creating a different account or retargeting the connection remains
+blocked until pending work finishes.
 
 Retry the original job after connectivity returns. Do not delete pending files,
 clear encryption keys or change pending job destinations. Such mutations are

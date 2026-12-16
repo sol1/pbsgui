@@ -208,6 +208,7 @@ impl RelayServer {
     /// over its byte stream (feed it to the PBS uploader). The caller issues
     /// the BACKUP statement itself once this returns; `set_name` is the VDI
     /// device set the statement must name.
+    #[cfg(test)]
     pub async fn backup_stream(
         &self,
         agent: &str,

@@ -45,6 +45,8 @@ function Wait-OperationalWeb($Web, $Client, [string]$Url) {
 }
 
 function Test-OperationalPackage([string]$ArchivePath) {
+    $engine=$null
+    try {
     Assert-Operational $IsWindows 'Native Windows package checks must run on Windows.'
     Assert-Operational (Test-Path -LiteralPath $ArchivePath -PathType Leaf) 'Package archive is missing.'
     Assert-Operational (Test-Path -LiteralPath "$ArchivePath.sha256" -PathType Leaf) 'Package checksum file is missing.'
@@ -53,12 +55,12 @@ function Test-OperationalPackage([string]$ArchivePath) {
     $script:OperationalMetadata.package_sha256=$expected.ToLowerInvariant()
     $package = Join-Path $script:OperationalOutput 'package'
     Assert-Operational (-not (Test-Path -LiteralPath $package)) 'Package extraction directory already exists; use a fresh output directory.'
-    $required = @('pbsgui-engine.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-ServerCore.ps1','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LICENSE')
+    $required = @('pbsgui-engine.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-ServerCore.ps1','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LICENSE','LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','New-PBSGuiSqlCredentialScript.ps1','sql-metadata/metadata-state.sql','sql-metadata/metadata-backup.sql','sql-metadata/metadata-topology.sql')
     $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
     try {
-        $names = @($zip.Entries | ForEach-Object FullName)
+        $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
         foreach ($name in $required) { Assert-Operational ($name -cin $names) "Package is missing $name." }
-        $allowed=$required+@('pbsgui.exe')
+        $allowed=$required+@('pbsgui.exe','sql-metadata/')
         Assert-Operational (@($names | Where-Object { $_ -notin $allowed }).Count -eq 0) 'Package contains unexpected files.'
         Assert-Operational (@($names | Select-Object -Unique).Count -eq $names.Count) 'Package contains duplicate entries.'
     } finally { $zip.Dispose() }
@@ -81,7 +83,9 @@ function Test-OperationalPackage([string]$ArchivePath) {
     $firewallCommand=Invoke-OperationalTool (Join-Path $package 'pbsgui-engine.exe') @('port-access','--port','8097','--show-command')
     Assert-Operational ($firewallCommand.Stdout.StartsWith('# Run in PowerShell as Administrator.')) 'Firewall command output is not a saveable PowerShell script.'
     Assert-Operational ($firewallCommand.Stdout.Contains('-LocalPort 8097')) 'Firewall helper did not retain the requested port.'
-    $configFile = Join-Path $script:OperationalOutput 'web.json'
+    $instanceDirectory=Join-Path $script:OperationalOutput 'instance'
+    New-Item -ItemType Directory -Force -Path $instanceDirectory | Out-Null
+    $configFile = Join-Path $instanceDirectory 'web.json'
     $configExe = Join-Path $package 'pbsgui-config.exe'
     $webExe = Join-Path $package 'pbsgui-web.exe'
     $initial = Invoke-OperationalTool $configExe @('--config',$configFile,'reset-key') -SensitiveOutput
@@ -89,17 +93,37 @@ function Test-OperationalPackage([string]$ArchivePath) {
     Assert-Operational ($key.Length -eq 64) 'Configuration console did not generate an access key.'
     $config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
     Assert-Operational (-not (Get-Content -LiteralPath $configFile -Raw).Contains($key)) 'Configuration persisted the raw access key.'
-    $show = Invoke-OperationalTool $configExe @('--config',$configFile,'show')
+    $config.engine_socket='pbsgui-native-package-'+[Guid]::NewGuid().ToString('N')
+    $config | ConvertTo-Json | Set-Content -LiteralPath $configFile -Encoding utf8
+    $passwordFile=Join-Path $script:OperationalOutput 'fixture-application-password.txt'
+    $accessFile=Join-Path $script:OperationalOutput 'fixture-initial-key.txt'
+    [IO.File]::WriteAllText($passwordFile,('Fixture!'+[Guid]::NewGuid().ToString('N')))
+    [IO.File]::WriteAllText($accessFile,$key)
+    $configAuth=@('--username','fixture-admin','--password-file',$passwordFile)
+    $engineInfo=[Diagnostics.ProcessStartInfo]::new();$engineInfo.FileName=Join-Path $package 'pbsgui-engine.exe'
+    $engineInfo.UseShellExecute=$false;$engineInfo.CreateNoWindow=$true;$engineInfo.RedirectStandardOutput=$true;$engineInfo.RedirectStandardError=$true
+    foreach($arg in @('serve','--socket',$config.engine_socket,'--data-directory',$instanceDirectory)){$engineInfo.ArgumentList.Add($arg)}
+    $process=[Diagnostics.Process]::new();$process.StartInfo=$engineInfo;[void]$process.Start()
+    $engine=[pscustomobject]@{Process=$process;Stdout=$process.StandardOutput.ReadToEndAsync();Stderr=$process.StandardError.ReadToEndAsync()}
+    $signedIn=$false
+    for($attempt=0;$attempt -lt 50;$attempt++){
+        if($process.HasExited){throw ('Isolated native engine failed: '+$engine.Stderr.GetAwaiter().GetResult())}
+        $bootstrap=Invoke-OperationalTool (Join-Path $package 'pbsgui-cli.exe') (@('--socket',$config.engine_socket)+$configAuth+@('--access-key-file',$accessFile,'--json','status')) -AllowFailure -SensitiveOutput -TimeoutSeconds 10
+        if($bootstrap.ExitCode -eq 0){$signedIn=$true;break}
+        Start-Sleep -Milliseconds 100
+    }
+    Assert-Operational $signedIn 'Packaged CLI could not create/sign in the first administrator through the real engine.'
+    $show = Invoke-OperationalTool $configExe (@('--config',$configFile)+$configAuth+@('show'))
     $deployment = [regex]::Match($show.Stdout, '(?m)^Deployment: (.+)\r?$').Groups[1].Value.Trim()
     Assert-Operational (-not [string]::IsNullOrWhiteSpace($deployment)) 'Configuration did not identify its deployment version.'
     Assert-Operational (-not $show.Stdout.Contains($key) -and -not $show.Stdout.Contains($config.access_key_hash)) 'Show command exposed access credentials.'
     $config.listen = "127.0.0.1:$(Get-OperationalPort)"
     $config.public_url = "http://$($config.listen)"
-    $config.engine_socket = 'pbsgui-ops-intentionally-missing-' + [Guid]::NewGuid().ToString('N')
+    # Keep the uniquely named isolated engine pipe for all native checks.
     $config | ConvertTo-Json | Set-Content -LiteralPath $configFile -Encoding utf8
     $listenerPort = ([Net.IPEndPoint]::Parse($config.listen)).Port
     $manualFirewall = "New-NetFirewallRule -DisplayName 'PBSGui web $listenerPort' -Direction Inbound -Protocol TCP -LocalPort $listenerPort -Action Allow"
-    $configFirewall = Invoke-OperationalTool $configExe @('--config',$configFile,'firewall','--show-command')
+    $configFirewall = Invoke-OperationalTool $configExe (@('--config',$configFile)+$configAuth+@('firewall','--show-command'))
     Assert-Operational ($configFirewall.Stdout.StartsWith('# Run in elevated PowerShell on ')) 'Configuration firewall output is not a runnable PowerShell script.'
     Assert-Operational ($configFirewall.Stdout.Contains($manualFirewall)) 'Configuration firewall command did not use the saved listener port.'
     $client = [Net.Http.HttpClient]::new([Net.Http.HttpClientHandler]::new())
@@ -111,9 +135,11 @@ function Test-OperationalPackage([string]$ArchivePath) {
         $url = $config.public_url
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '').Status -eq 401) 'Unauthenticated API access succeeded.'
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/settings" '').Status -eq 401) 'Unauthenticated web settings access succeeded.'
-        Assert-Operational ((Invoke-OperationalHttp $client GET "$url/health/ready" '').Status -eq 503) 'Missing engine was reported ready.'
+        Assert-Operational ((Invoke-OperationalHttp $client GET "$url/health/ready" '').Status -eq 200) 'Packaged engine did not report ready.'
+        $keyOnly=Invoke-OperationalHttp $client POST "$url/api/session" (@{key=$key}|ConvertTo-Json -Compress) @{Origin=$url;'X-PBSGui-Client'='web'}
+        Assert-Operational ($keyOnly.Status -eq 401 -and -not $keyOnly.Cookie) 'The initial key incorrectly granted access without username/password.'
         $headers = @{Origin=$url; 'X-PBSGui-Client'='web'}
-        $login = Invoke-OperationalHttp $client POST "$url/api/session" (@{key=$key}|ConvertTo-Json -Compress) $headers
+        $login = Invoke-OperationalHttp $client POST "$url/api/session" (@{action='login';username='fixture-admin';password=[IO.File]::ReadAllText($passwordFile)}|ConvertTo-Json -Compress) $headers
         Assert-Operational ($login.Status -eq 200 -and $login.Cookie.Contains('HttpOnly') -and $login.Cookie.Contains('SameSite=Strict')) 'Sign-in or cookie protection failed.'
         $cookie = $login.Cookie.Split(';')[0]; $headers.Cookie=$cookie
         $settingsResponse=Invoke-OperationalHttp $client GET "$url/api/settings" '' $headers
@@ -128,11 +154,11 @@ function Test-OperationalPackage([string]$ArchivePath) {
         Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"ping"}' $badOrigin).Status -eq 200) 'Default listener rejected an authenticated alternate origin.'
         $noClient=@{Origin=$url;Cookie=$cookie}
         Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"ping"}' $noClient).Status -eq 403) 'Request without the application client header was accepted.'
-        Invoke-OperationalTool $configExe @('--config',$configFile,'test','--json') | Out-Null
+        Invoke-OperationalTool $configExe (@('--config',$configFile)+$configAuth+@('test','--json')) | Out-Null
         Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"not-an-engine-command"}' $headers).Status -eq 422) 'Malformed engine command was accepted.'
         Assert-Operational ((Invoke-OperationalHttp $client DELETE "$url/api/session" '' $headers).Status -eq 204) 'Sign-out failed.'
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 401) 'Signed-out cookie remained usable.'
-        $login = Invoke-OperationalHttp $client POST "$url/api/session" (@{key=$key}|ConvertTo-Json -Compress) @{Origin=$url;'X-PBSGui-Client'='web'}
+        $login = Invoke-OperationalHttp $client POST "$url/api/session" (@{action='login';username='fixture-admin';password=[IO.File]::ReadAllText($passwordFile)}|ConvertTo-Json -Compress) @{Origin=$url;'X-PBSGui-Client'='web'}
         $headers.Cookie=$login.Cookie.Split(';')[0]
         Stop-OperationalWeb $web; $web=$null
         $web=Start-OperationalWeb $webExe $configFile; Wait-OperationalWeb $web $client $url
@@ -171,16 +197,25 @@ namespace PBSGui {
     try {
         $web=Start-OperationalWeb $webExe $configFile; Wait-OperationalWeb $web $client $config.public_url
         $headers=@{Origin=$config.public_url;'X-PBSGui-Client'='web'}
-        $login=Invoke-OperationalHttp $client POST "$($config.public_url)/api/session" (@{key=$key}|ConvertTo-Json -Compress) $headers
+        $login=Invoke-OperationalHttp $client POST "$($config.public_url)/api/session" (@{action='login';username='fixture-admin';password=[IO.File]::ReadAllText($passwordFile)}|ConvertTo-Json -Compress) $headers
         Assert-Operational ($login.Status -eq 200 -and $login.Version -eq '2.0' -and $login.Cookie.Contains('; Secure')) 'HTTPS / HTTP/2 sign-in or Secure cookie failed.'
         $headers.Cookie=$login.Cookie.Split(';')[0]
         $tlsSettings=Invoke-OperationalHttp $client GET "$($config.public_url)/api/settings" '' $headers
         Assert-Operational ($tlsSettings.Status -eq 200 -and ($tlsSettings.Body | ConvertFrom-Json).active.enforce_tls) 'Packaged settings did not report active HTTPS.'
         Assert-Operational ((Invoke-OperationalHttp $client GET "$($config.public_url)/api/info" '' $headers).Status -eq 200) 'HTTP/2 authenticated API request failed.'
-        Invoke-OperationalTool $configExe @('--config',$configFile,'test','--json') | Out-Null
+        Invoke-OperationalTool $configExe (@('--config',$configFile)+$configAuth+@('test','--json')) | Out-Null
         'Native TLS, certificate pin, negotiated HTTP/2 and authenticated API access passed.'
     } finally {
         Stop-OperationalWeb $web; $client.Dispose(); $cert.Dispose(); $rsa.Dispose()
         Remove-Item -LiteralPath $keyFile,$certFile -ErrorAction SilentlyContinue
+    }
+    } finally {
+        Stop-OperationalWeb $engine
+        $fixtureRoot=[IO.Path]::GetFullPath($script:OperationalOutput).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
+        foreach($name in @('fixture-application-password.txt','fixture-initial-key.txt')) {
+            $secretPath=[IO.Path]::GetFullPath((Join-Path $fixtureRoot $name))
+            if(-not $secretPath.StartsWith($fixtureRoot,[StringComparison]::OrdinalIgnoreCase)){throw 'Fixture cleanup escaped its root.'}
+            if(Test-Path -LiteralPath $secretPath){Remove-Item -LiteralPath $secretPath -Force}
+        }
     }
 }

@@ -199,7 +199,7 @@ fn operational_missing_sources_are_reported_while_readable_files_survive() {
     compare(&dir.path().join("source"), &destination);
 }
 
-fn job(id: &str) -> Job {
+pub(crate) fn job(id: &str) -> Job {
     Job {
         id: id.into(),
         name: id.into(),

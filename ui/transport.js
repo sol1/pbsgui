@@ -92,7 +92,7 @@
             firstLogin();
             resolve();
             window.dispatchEvent(new Event("pbsgui-signed-in"));
-          } catch (e) { key.value = ""; error.textContent = e.message; }
+          } catch (e) { key.value = ""; error.textContent = e?.message || String(e); }
           finally { submit.disabled = false; }
         };
       });

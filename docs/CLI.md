@@ -291,3 +291,9 @@ remove them after use. Omit --provision to try the invoking Windows identity.
 `restore sql` now requires `--restore-username`; add `--restore-windows` for a
 Windows account. Its separate temporary password is prompted or read from
 `--restore-password-file`. The saved backup login is never reused for restores.
+
+`pbsgui-cli bootstrap-key` creates/shows the initial key locally while unclaimed.
+`pbsgui-config check-config` validates local service configuration for installer
+preflight and returns no application data; settings/data commands require sign-in.
+Foreground engine instances may use `serve --data-directory ABSOLUTE_PATH --socket UNIQUE_NAME`;
+their OS credential namespace is isolated from the installed service.

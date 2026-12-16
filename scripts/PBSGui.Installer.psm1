@@ -148,6 +148,7 @@ function Install-PBSGuiComponents {
     if (-not $NonInteractive -and -not $AddToPath) { $AddToPath=(Read-Host 'Add PBSGui to the system PATH? [y/N]') -match '^(y|yes)$' }
     if (-not $NonInteractive -and 'Web' -in $Plan.Components -and -not $OpenFirewall) { $OpenFirewall=(Read-Host 'Allow incoming web access through Windows Firewall (Domain/Private, local subnet)? [y/N]') -match '^(y|yes)$' }
     if ('Web' -in $Plan.Components -and (Test-Path -LiteralPath (Join-Path $env:ProgramData 'pbsgui/web.json'))) {
+        Invoke-PBSGuiBinary (Join-Path $Plan.PayloadDirectory 'pbsgui-config.exe') @('check-config')
         Write-Host 'Existing web configuration will be retained. Sign in with pbsgui-config after upgrading to review settings.'
     }
     if (-not $NonInteractive -and -not $EnableWinRM) { $EnableWinRM=(Read-Host 'Enable Windows PowerShell remoting (WinRM) for remote administration? [y/N]') -match '^(y|yes)$' }

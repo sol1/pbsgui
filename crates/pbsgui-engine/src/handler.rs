@@ -580,9 +580,15 @@ fn protect_pending(store: &JobStore, request: &Request) -> anyhow::Result<()> {
         Request::DeleteSqlConnection { id } => native::pending()?
             .iter()
             .any(|p| p["connection_id"].as_str() == Some(id)),
-        Request::SaveSqlConnection { connection, .. } => native::pending()?
-            .iter()
-            .any(|p| p["connection_id"].as_str() == Some(&connection.id)),
+        Request::SaveSqlConnection { connection, .. } => {
+            let pending = native::pending()?
+                .iter()
+                .any(|p| p["connection_id"].as_str() == Some(&connection.id));
+            pending
+                && connstore::sql_connections()
+                    .get(&connection.id)
+                    .is_none_or(|old| !native::recovery_compatible(&old, connection))
+        }
         Request::SqlProvisionApply { plan, .. } => native::pending()?
             .iter()
             .any(|p| p["connection_id"].as_str() == Some(&plan.connection.id)),
@@ -925,6 +931,7 @@ async fn get_sql_restore_window(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn restore_sql(
     store: Arc<JobStore>,
     job_id: String,
@@ -964,6 +971,7 @@ async fn restore_sql(
     let _ = responder.send(&reply).await;
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_restore_sql(
     store: &JobStore,
     job_id: &str,

@@ -27,8 +27,10 @@
 //! Fulls-only plans keep the simpler rule: back up on the preferred replica, as a
 //! copy-only full on a secondary.
 
+#[cfg(test)]
 use pbsgui_ipc::SqlBackupType;
 
+#[cfg(test)]
 use crate::backup::SqlRun;
 
 /// The protection plan, reduced to what the rules need.
@@ -54,6 +56,7 @@ pub enum Role {
 }
 
 /// What SQL Server reports about one database on this instance.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub struct DbState {
     pub role: Role,
@@ -69,6 +72,7 @@ pub struct DbState {
 }
 
 /// The decision for one database.
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Backup {
@@ -81,21 +85,24 @@ pub enum Action {
     Skip(&'static str),
 }
 
+#[cfg(test)]
 pub const NOT_PREFERRED: &str = "not the Always On preferred backup replica";
+#[cfg(test)]
 pub const FULL_ON_PRIMARY: &str =
     "point-in-time full backups are taken on the Always On primary replica";
+#[cfg(test)]
 pub const SIMPLE: &str = "SIMPLE recovery model (no log backups; log is auto-managed)";
+#[cfg(test)]
 pub const PROMOTED: &str =
     "no full backup starts the log chain yet, so taking a full backup instead of a log backup";
+#[cfg(test)]
 pub const FIRST_FULL: &str =
     "this job has no full backup from this machine yet, so taking a full backup before log backups";
+#[cfg(test)]
 pub const READ_ONLY: &str = "read-only database (no log backups; its full backups cover it)";
-pub const NO_CHAIN_ON_SECONDARY: &str =
-    "no full backup starts the log chain yet, and a secondary cannot take one; pbsgui on the \
-     primary replica takes it on its next run (install pbsgui on every replica with this job)";
-
 /// Decide what to do with one database. `local_full` says whether this job has
 /// recorded a successful full on this machine.
+#[cfg(test)]
 pub fn decide(plan: PlanKind, run: SqlRun, s: &DbState, local_full: bool) -> Action {
     let full = |copy_only, note| Action::Backup {
         kind: SqlBackupType::Full,
@@ -142,6 +149,7 @@ pub fn decide(plan: PlanKind, run: SqlRun, s: &DbState, local_full: bool) -> Act
 
 /// Whether a failed log backup failed because no full backup starts the chain
 /// (SQL Server error 4214), which on a secondary is a warning, not a failure.
+#[cfg(test)]
 pub fn is_no_chain_error(message: &str) -> bool {
     message.contains("4214") || message.contains("no current database backup")
 }

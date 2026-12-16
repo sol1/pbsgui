@@ -55,3 +55,7 @@ with reviewed replica endpoints and SQL-visible restricted UNC staging on DB01.
 DB02 requires no separate saved connection and no PBSGui/relay installation in
 this mode. Existing relay deployments gain locally confined native file transfer.
 See [SQL credentials](SQL-CREDENTIALS.md) and [accounts](LOCAL-ACCOUNTS.md).
+
+Core 9 was published as v0.4.0-cormier-core.9 from merge 7d4d01a.
+Core 10 removes the exact-tag validation bypass, adds account/native staging
+regressions, fixes verification findings, and requires the normal CI/release gates.

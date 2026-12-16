@@ -196,6 +196,7 @@ pub(crate) async fn connect(
 /// readability), so a non-readable secondary is still a secondary. This is how
 /// pbsgui coordinates replicas WITHOUT any pbsgui-to-pbsgui connection: every
 /// replica runs the same job and SQL Server answers consistently cluster-wide.
+#[cfg(test)]
 pub(crate) async fn db_state(
     client: &mut SqlClient,
     database: &str,
@@ -253,6 +254,7 @@ pub(crate) async fn db_state(
 /// Whether `database` is in a Basic availability group. The column only exists
 /// from SQL Server 2016 (where Basic groups were introduced), so a failed query
 /// means no.
+#[cfg(test)]
 async fn is_basic_ag(client: &mut SqlClient, database: &str) -> bool {
     let db = database.replace('\'', "''");
     let query = format!(

@@ -11,6 +11,7 @@ struct Engine {
     socket: String,
     requests: Arc<Mutex<Vec<Request>>>,
     task: tokio::task::JoinHandle<()>,
+    password: tempfile::NamedTempFile,
 }
 
 impl Engine {
@@ -35,8 +36,40 @@ impl Engine {
                     let mut line = String::new();
                     conn.read_line(&mut line).await.unwrap();
                     let request: Request = serde_json::from_str(&line).unwrap();
-                    let replies = handler(&request);
-                    saved.lock().unwrap().push(request);
+                    let replies = match request {
+                        Request::AuthStatus => vec![Reply::AuthStatus { initialized: true }],
+                        Request::AuthLogin { username, password }
+                            if username == "fixture-admin"
+                                && password == "fixture-application-password" =>
+                        {
+                            vec![Reply::AuthSession {
+                                token: "a".repeat(64),
+                                user: pbsgui_ipc::LocalUser {
+                                    username,
+                                    role: pbsgui_ipc::UserRole::Admin,
+                                    enabled: true,
+                                    master: true,
+                                    revision: 1,
+                                },
+                                expires_unix: u64::MAX,
+                            }]
+                        }
+                        Request::Authenticated { token, request } if token == "a".repeat(64) => {
+                            if matches!(*request, Request::AuthLogout) {
+                                vec![Reply::Finished {
+                                    success: true,
+                                    message: "Signed out".into(),
+                                }]
+                            } else {
+                                let replies = handler(&request);
+                                saved.lock().unwrap().push(*request);
+                                replies
+                            }
+                        }
+                        _ => vec![Reply::Error {
+                            message: "Application sign-in required".into(),
+                        }],
+                    };
                     for reply in replies {
                         let mut bytes = serde_json::to_vec(&reply).unwrap();
                         bytes.push(b'\n');
@@ -46,7 +79,10 @@ impl Engine {
                 });
             }
         });
+        let password = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(password.path(), "fixture-application-password").unwrap();
         Self {
+            password,
             socket,
             requests,
             task,
@@ -56,7 +92,16 @@ impl Engine {
     fn command(&self) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_pbsgui-cli"));
         command
-            .args(["--socket", &self.socket, "--timeout", "5"])
+            .args([
+                "--socket",
+                &self.socket,
+                "--timeout",
+                "5",
+                "--username",
+                "fixture-admin",
+                "--password-file",
+            ])
+            .arg(self.password.path())
             .stdin(Stdio::null());
         command
     }
@@ -135,6 +180,10 @@ async fn script_restores_require_confirmation_and_preserve_restore_point_and_tar
         "other",
         "--unix-time",
         "123456",
+        "--restore-username",
+        "temporary-restore-admin",
+        "--restore-password-file",
+        engine.password.path().to_str().unwrap(),
     ];
     let refused = engine.run(&args).await;
     assert!(!refused.status.success());

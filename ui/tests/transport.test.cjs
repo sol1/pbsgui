@@ -8,15 +8,15 @@ async function browser(responses = []) {
   const elements = new Map();
   const calls = [];
   const context = {
-    module: { exports: {} }, TextDecoder, console,
+    module: { exports: {} }, TextDecoder, Response, console,
     window: { addEventListener: (event, handler) => { handlers[event] = handler; }, dispatchEvent() {} },
-    document: { getElementById(id) {
-      if (!elements.has(id)) elements.set(id, { classList: { remove() {}, add() {} }, focus() {}, value: "" });
+    document: { body:{classList:{remove(){},add(){}}}, getElementById(id) {
+      if (!elements.has(id)) elements.set(id, { classList: { remove() {}, add() {}, toggle() {} }, focus() {}, value: "" });
       return elements.get(id);
     } },
     fetch: async (url, options) => {
       calls.push({ url, options });
-      if (calls.length === 1) return new Response('{"authenticated":true}');
+      if (calls.length === 1) return new Response('{"authenticated":true,"user":{"username":"operator","role":"admin"}}');
       const next = responses.shift();
       if (!next) throw new Error("unexpected fetch");
       return next;
@@ -52,7 +52,7 @@ test("web transport covers every desktop engine command", async () => {
   const { requestFor } = await browser();
   const rust = fs.readFileSync(require.resolve("../../src-tauri/src/lib.rs"), "utf8");
   const commands = [...rust.matchAll(/#\[tauri::command\]\s*(?:async )?fn (\w+)/g)].map((m) => m[1]);
-  for (const name of commands.filter((c) => !["build_info", "engine_status", "engine_ping"].includes(c) && !c.startsWith("pick_"))) {
+  for (const name of commands.filter((c) => !["build_info", "engine_status", "engine_ping", "app_auth", "app_request"].includes(c) && !c.startsWith("pick_"))) {
     assert.equal(requestFor(name, {}).request, name);
   }
 });
@@ -104,13 +104,18 @@ test("does not treat a truncated stream as success or retry mutations", async ()
   assert.equal(expired.calls.length, 2);
 });
 
-test("desktop transport keeps native Tauri commands", () => {
-  const invoke = () => {};
-  const context = { window: { __TAURI__: { core: { invoke, Channel: class {} } } } };
-  vm.runInNewContext(fs.readFileSync(require.resolve("../transport.js"), "utf8"), context);
-  assert.equal(context.window.pbsgui.invoke, invoke);
-  assert.equal(context.window.pbsgui.web, false);
-  assert.equal(context.window.pbsgui.webSettings, undefined);
+test("desktop transport authenticates and wraps data through the native adapter", async () => {
+  const calls=[],handlers={};
+  const elements=new Map(); const el=id=>{if(!elements.has(id))elements.set(id,{classList:{remove(){},add(){},toggle(){}},focus(){}});return elements.get(id);};
+  const context={Response,TextDecoder,window:{addEventListener:(event,handler)=>handlers[event]=handler,__TAURI__:{core:{invoke:async(name,args)=>{calls.push({name,args});return name==="app_auth"?{authenticated:true,user:{username:"operator",role:"config"}}:{reply:"jobs",jobs:[]};},Channel:class{}}}},document:{getElementById:el,body:{classList:{remove(){}}}}};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../transport.js"),"utf8"),context);
+  await handlers.DOMContentLoaded();
+  assert.equal(context.window.pbsgui.web,false);
+  assert.equal(context.window.pbsgui.webSettings,undefined);
+  await context.window.pbsgui.invoke("list_jobs");
+  assert.equal(calls[0].name,"app_auth");
+  assert.equal(calls[1].name,"app_request");
+  assert.equal(calls[1].args.request.request,"list_jobs");
 });
 
 test("web settings use authenticated fixed routes rather than engine command forwarding", async () => {

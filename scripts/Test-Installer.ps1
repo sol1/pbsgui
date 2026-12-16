@@ -132,7 +132,7 @@ foreach ($enabled in @($true,$false)) {
     try { $env:ProgramData=$programData; Install-PBSGuiComponents $plan -NonInteractive } finally { $env:ProgramData=$savedData }
     $events=& $module { $script:events.ToArray() }
     Assert (($events -contains 'pbsgui-web.exe:service start') -eq $enabled) 'Web startup must respect enabled configuration.'
-    Assert ($events[0] -eq 'pbsgui-config.exe:show') 'Validate saved web configuration before service interruption.'
+    Assert ($events[0] -eq 'pbsgui-config.exe:check-config') 'Validate saved web configuration before service interruption.'
     Assert ((Get-Content $configPath -Raw).Trim() -eq $settings.Trim()) 'Upgrade changed existing web settings.'
     Assert ((Get-Content (Join-Path $directory 'pbsgui-cli.exe') -Raw).Trim() -eq 'previous-cli') 'Upgrade replaced unselected CLI.'
     $passed++

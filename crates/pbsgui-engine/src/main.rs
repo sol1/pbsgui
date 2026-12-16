@@ -62,6 +62,9 @@ enum Command {
     },
     /// Run the engine in the foreground (for development).
     Serve {
+        /// Isolated foreground instance directory; also isolates its credential namespace.
+        #[arg(long)]
+        data_directory: Option<std::path::PathBuf>,
         /// Socket base name the GUI connects to.
         #[arg(long, default_value_t = pbsgui_ipc::DEFAULT_SOCKET.to_string())]
         socket: String,
@@ -135,8 +138,56 @@ async fn main() -> anyhow::Result<()> {
     }
     match command {
         Command::SqlProvision { socket } => sql::provision_cli::run(&socket).await,
-        Command::Serve { socket } => {
+        Command::Serve {
+            socket,
+            data_directory,
+        } => {
+            let instance = data_directory
+                .map(validate_instance_directory)
+                .transpose()?;
+            if let Some(path) = &instance {
+                anyhow::ensure!(
+                    path.is_absolute(),
+                    "Foreground data directory must be absolute"
+                );
+                let text = path
+                    .to_str()
+                    .ok_or_else(|| anyhow::anyhow!("Data directory must be UTF-8"))?
+                    .to_string();
+                let namespace = format!(
+                    "pbsgui-instance-{}",
+                    pbsgui_core::accounts::digest(&text.to_ascii_lowercase())
+                );
+                pbsgui_core::set_profile(pbsgui_core::Profile {
+                    config_subdir: Box::leak(text.into_boxed_str()),
+                    keyring_service: Box::leak(namespace.into_boxed_str()),
+                });
+            }
             config::ensure_dirs()?;
+            let _instance_lock = if let Some(path) = instance {
+                let marker = path.join("foreground-instance.txt");
+                if !marker.exists() {
+                    use std::io::Write;
+                    let mut file = std::fs::OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(marker)?;
+                    file.write_all(b"PBSGui isolated foreground instance v1\n")?;
+                    file.sync_all()?;
+                }
+                let lock = std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .read(true)
+                    .open(path.join("foreground-instance.lock"))?;
+                lock.try_lock().map_err(|_| {
+                    anyhow::anyhow!("This foreground instance directory is already in use")
+                })?;
+                Some(lock)
+            } else {
+                None
+            };
             let store = Arc::new(JobStore::load());
             tracing::info!(socket, "engine serving IPC");
             run_engine(store, &socket).await
@@ -165,6 +216,102 @@ async fn main() -> anyhow::Result<()> {
             );
             Ok(())
         }
+    }
+}
+
+// Validate before hardening ACLs: an instance must never adopt a filesystem
+// root, installed-service directory or an unrelated nonempty folder.
+fn validate_instance_directory(path: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
+    use anyhow::ensure;
+    ensure!(
+        path.is_absolute()
+            && path.file_name().is_some()
+            && !path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir)),
+        "Use an absolute dedicated instance folder, never a root or a path containing .."
+    );
+    for ancestor in path.ancestors() {
+        if let Ok(meta) = std::fs::symlink_metadata(ancestor) {
+            ensure!(
+                !meta.file_type().is_symlink(),
+                "Instance folders must not contain symlinks/reparse points"
+            );
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                ensure!(
+                    meta.file_attributes() & 0x400 == 0,
+                    "Instance folders must not contain reparse points"
+                );
+            }
+        }
+    }
+    let path = if path.exists() {
+        path.canonicalize()?
+    } else {
+        path
+    };
+    let installed = config::config_dir();
+    let installed = installed.canonicalize().unwrap_or(installed);
+    ensure!(
+        path.to_string_lossy().to_ascii_lowercase()
+            != installed.to_string_lossy().to_ascii_lowercase(),
+        "The installed service directory cannot be used as an isolated instance"
+    );
+    if path.exists() {
+        ensure!(path.is_dir(), "Instance path is not a directory");
+        let marker = path.join("foreground-instance.txt");
+        let claimed = if marker.exists() {
+            ensure!(
+                std::fs::symlink_metadata(&marker)?.file_type().is_file(),
+                "Invalid instance marker"
+            );
+            ensure!(
+                std::fs::read(&marker)? == b"PBSGui isolated foreground instance v1\n",
+                "Invalid instance marker"
+            );
+            true
+        } else {
+            false
+        };
+        if !claimed {
+            for entry in std::fs::read_dir(&path)? {
+                let entry = entry?;
+                ensure!(entry.file_type()?.is_file() && matches!(entry.file_name().to_str(),Some("web.json"|"users.lock"|"bootstrap-key.txt")),"Use a new/empty dedicated folder; this directory contains unrelated data and its ACLs were not changed");
+            }
+        }
+    }
+    std::fs::create_dir_all(&path)?;
+    Ok(path.canonicalize()?)
+}
+#[cfg(test)]
+mod instance_tests {
+    #[test]
+    fn instance_preflight_rejects_roots_and_unrelated_data_before_any_acl_change() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(super::validate_instance_directory(dir.path().to_path_buf()).is_ok());
+        std::fs::write(dir.path().join("unrelated.txt"), "keep this data").unwrap();
+        assert!(super::validate_instance_directory(dir.path().to_path_buf()).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("unrelated.txt")).unwrap(),
+            "keep this data"
+        );
+        assert!(
+            super::validate_instance_directory(std::path::PathBuf::from(if cfg!(windows) {
+                "C:\\"
+            } else {
+                "/"
+            }))
+            .is_err()
+        );
+        assert!(super::validate_instance_directory(std::path::PathBuf::from("relative")).is_err());
+        std::fs::write(
+            dir.path().join("foreground-instance.txt"),
+            "PBSGui isolated foreground instance v1\n",
+        )
+        .unwrap();
+        assert!(super::validate_instance_directory(dir.path().to_path_buf()).is_ok());
     }
 }
 

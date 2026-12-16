@@ -14,16 +14,25 @@ pub fn ident(value: &str) -> String {
 pub fn literal(value: &str) -> String {
     format!("N'{}'", value.replace('\'', "''"))
 }
-fn normalized(server: &str) -> String {
+fn normalized(server: &str) -> (String, String) {
     let (host, instance) = server.split_once('\\').unwrap_or((server, ""));
-    format!(
-        "{}\\{}",
-        host.split('.').next().unwrap_or(host).to_ascii_lowercase(),
-        instance.to_ascii_lowercase()
+    let instance = if instance.eq_ignore_ascii_case("MSSQLSERVER") {
+        ""
+    } else {
+        instance
+    };
+    (
+        host.trim_end_matches('.').to_ascii_lowercase(),
+        instance.to_ascii_lowercase(),
     )
 }
 pub fn same_server(left: &str, right: &str) -> bool {
-    normalized(left) == normalized(right)
+    let (left, li) = normalized(left);
+    let (right, ri) = normalized(right);
+    li == ri
+        && (left == right
+            || ((!left.contains('.') || !right.contains('.'))
+                && left.split('.').next() == right.split('.').next()))
 }
 pub fn targets(plan: &SqlProvisionPlan) -> Vec<SqlReplica> {
     let mut out = vec![SqlReplica {
@@ -98,6 +107,18 @@ fn text(row: &tiberius::Row, column: &str) -> String {
     row.get::<&str, _>(column).unwrap_or_default().to_string()
 }
 pub async fn preview(
+    plan: &SqlProvisionPlan,
+    creds: &SqlTemporaryCredentials,
+    invoker: bool,
+) -> anyhow::Result<Value> {
+    preview_inner(plan, creds, invoker).await.map_err(|e| {
+        redact(
+            redact(e, creds.password.as_deref()),
+            plan.windows_password.as_deref(),
+        )
+    })
+}
+async fn preview_inner(
     plan: &SqlProvisionPlan,
     creds: &SqlTemporaryCredentials,
     invoker: bool,
@@ -188,6 +209,10 @@ pub fn grant_preview(plan: &SqlProvisionPlan) -> String {
     let mut out=match &plan.windows_account{Some(_)=>format!("CREATE LOGIN {} FROM WINDOWS;\n",ident(login)),None=>format!("CREATE LOGIN {} WITH PASSWORD = N'<generated securely at apply>', SID = <same generated SID on all replicas>, CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;\n",ident(login))};
     out.push_str("-- Install immutable certificate-signed master metadata procedures; grant runtime EXECUTE only.\n-- The metadata certificate principal receives bounded metadata-read rights; the runtime login receives no server-state grants.\n");
     for db in &plan.databases {
+        if db.eq_ignore_ascii_case("master") {
+            out.push_str(&format!("USE master; GRANT CONNECT,BACKUP DATABASE{} TO {}; -- Retain bounded helper EXECUTE rights.\n",if plan.log_backups{",BACKUP LOG"}else{""},ident(login)));
+            continue;
+        }
         out.push_str(&format!("-- Run database grants only on its writable primary; AG replication carries the user/SID.\nUSE {};\nCREATE USER {} FOR LOGIN {};\nGRANT CONNECT, BACKUP DATABASE{} TO {};\nDENY SELECT, INSERT, UPDATE, DELETE, EXECUTE TO {};\n",ident(db),ident(login),ident(login),if plan.log_backups{", BACKUP LOG"}else{""},ident(login),ident(login)));
     }
     out
@@ -201,7 +226,7 @@ async fn install_metadata(client: &mut SqlClient) -> anyhow::Result<()> {
         ("pbsgui_v12_backup", META),
         ("pbsgui_v12_topology", TOPOLOGY),
     ] {
-        let sql=format!("USE master; DECLARE @module nvarchar(max)={module}; IF OBJECT_ID({object},N'P') IS NULL EXEC(@module); ELSE IF REPLACE(OBJECT_DEFINITION(OBJECT_ID({object})),NCHAR(13)+NCHAR(10),NCHAR(10)) COLLATE Latin1_General_100_BIN2<>@module COLLATE Latin1_General_100_BIN2 THROW 51012,'An existing metadata procedure differs; review it rather than overwriting',1; IF NOT EXISTS(SELECT 1 FROM sys.crypt_properties cp JOIN sys.certificates c ON c.thumbprint=cp.thumbprint WHERE cp.major_id=OBJECT_ID({object}) AND c.name={cert}) ADD SIGNATURE TO OBJECT::{proc} BY CERTIFICATE {ci} WITH PASSWORD={pw};",module=literal(module.replace("\r\n","\n").trim_end()),object=literal(&format!("dbo.{name}")),proc=format!("dbo.{}",ident(name)),cert=literal(CERT),ci=ident(CERT),pw=literal(&password));
+        let sql=format!("USE master; DECLARE @module nvarchar(max)={module}; IF OBJECT_ID({object},N'P') IS NULL EXEC(@module); ELSE IF REPLACE(OBJECT_DEFINITION(OBJECT_ID({object})),NCHAR(13)+NCHAR(10),NCHAR(10)) COLLATE Latin1_General_100_BIN2<>@module COLLATE Latin1_General_100_BIN2 THROW 51012,'An existing metadata procedure differs; review it rather than overwriting',1; IF NOT EXISTS(SELECT 1 FROM sys.crypt_properties cp JOIN sys.certificates c ON c.thumbprint=cp.thumbprint WHERE cp.major_id=OBJECT_ID({object}) AND c.name={cert}) ADD SIGNATURE TO OBJECT::dbo.{proc} BY CERTIFICATE {ci} WITH PASSWORD={pw};",module=literal(module.replace("\r\n","\n").trim_end()),object=literal(&format!("dbo.{name}")),proc=ident(name),cert=literal(CERT),ci=ident(CERT),pw=literal(&password));
         client.simple_query(sql).await?.into_results().await?;
     }
     Ok(())
@@ -293,4 +318,29 @@ pub fn save_applied(applied: Applied) -> anyhow::Result<pbsgui_ipc::Reply> {
         connection: applied.connection,
         message: applied.message,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reflected_temporary_credentials_are_redacted_from_errors() {
+        let error = anyhow::anyhow!("SQL returned provision-secret and runtime-secret");
+        let clean = redact(
+            redact(error, Some("provision-secret")),
+            Some("runtime-secret"),
+        )
+        .to_string();
+        assert!(!clean.contains("provision-secret") && !clean.contains("runtime-secret"));
+        assert!(clean.contains("[redacted]"));
+    }
+    #[test]
+    fn endpoint_matching_preserves_domains_instances_and_default_aliases() {
+        assert!(same_server("DB01", "db01.example.test"));
+        assert!(same_server("DB01\\MSSQLSERVER", "db01.example.test."));
+        assert!(!same_server("db01.first.test", "db01.second.test"));
+        assert!(!same_server("DB01\\ONE", "DB01\\TWO"));
+        assert_eq!(ident("name]quoted"), "[name]]quoted]");
+        assert_eq!(literal("name'quoted"), "N'name''quoted'");
+    }
 }

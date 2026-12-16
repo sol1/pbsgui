@@ -11,7 +11,7 @@ function page(handler = async () => undefined) {
     if (!elements.has(id)) elements.set(id, { value: "", checked: false, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, focus() {}, select() {}, append() {}, scrollIntoView() {}, querySelectorAll() { return []; } });
     return elements.get(id);
   };
-  const context = vm.createContext({ URL, crypto: { getRandomValues: (bytes) => webcrypto.getRandomValues(bytes) }, window: { addEventListener() {}, pbsgui: { invoke: async (name, args) => {
+  const context = vm.createContext({ URL, crypto: { getRandomValues: (bytes) => webcrypto.getRandomValues(bytes) }, window: { SqlNative:{fields:()=>({staging:null,replicas:[]}),open(){},clear(){}}, addEventListener() {}, pbsgui: { invoke: async (name, args) => {
     calls.push({ name, args: args && JSON.parse(JSON.stringify(args)) });
     const result = await handler(name, args);
     if (result !== undefined) return result;

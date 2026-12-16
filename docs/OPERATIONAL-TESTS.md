@@ -193,3 +193,20 @@ both file size and modification time are not detectable with this option.
 CI runs Offline on Linux and Windows, and Package on Windows, then uploads JSON,
 JUnit and stage logs as `operational-reports-*` artifacts. Live profiles are never
 scheduled automatically.
+
+## Core 10 account and SQL regressions
+
+The offline profile includes Argon2id account persistence/master creation races,
+raw engine role enforcement, access-key-only denial, session revocation and native
+SQL staging integrity/path/primary-routing tests. Browser tests exercise master
+setup, temporary-credential HTTPS enforcement, explicit SQL provisioning review,
+replica scope, secret clearing and pending-upload diagnostics. OFF-13 validates
+offline credential-script generation and selected-database grants without executing
+SQL. Known LSN gaps and recovery-fork mismatches are rejected before restore starts.
+
+Native package checks start a real isolated foreground engine with a unique pipe,
+configuration directory and credential namespace. They bootstrap/sign in through
+the packaged CLI, then exercise HTTP and HTTPS/HTTP2, configuration, logout and
+restart. Production Windows pipe/ACL/firewall checks run on elevated disposable
+GitHub-hosted Windows runners. Local unelevated runs report those checks as skipped.
+No live SQL/PBS backup, destructive restore or production server change is implied.

@@ -6,9 +6,8 @@
 //! interfaces and the device command loop are Windows-only; the exact ABI is
 //! documented in `research/notes/08-vdi-abi.md`.
 //!
-//! The same device loop feeds either a local `.bak` file (for validating the
-//! device handshake) or, streamed through [`ChannelReader`], the PBS uploader as
-//! a deduplicated dynamic-index snapshot.
+//! Routine backups use native disk staging. VDI is retained for restores and
+//! legacy agent device transport; there is no VDI backup fallback.
 
 // The device loop and its helpers (ChannelReader, backup_statement, the result
 // combiners) are exercised by the Windows VDI path and the tests; on a non-Windows
@@ -18,17 +17,12 @@
 use std::io::Read;
 use std::sync::mpsc::Receiver;
 
-use anyhow::Context as _;
-use pbs_client::BackupStats;
 #[cfg(not(windows))]
-use pbs_client::{BackupProgress, CryptConfig, SessionParams};
+use pbs_client::{CryptConfig, SessionParams};
 #[cfg(not(windows))]
 use pbsgui_ipc::SqlAuth;
+#[cfg(test)]
 use pbsgui_ipc::SqlBackupType;
-#[cfg(not(windows))]
-use tokio_util::sync::CancellationToken;
-
-use crate::sql::probe::SqlClient;
 
 /// The instance name inside a `HOST` / `HOST\INSTANCE` connection target, for
 /// the VDI device set (`CreateEx` needs the instance name; `None` = default
@@ -42,133 +36,10 @@ pub(crate) fn instance_of(server: &str) -> Option<&str> {
         .filter(|i| !i.is_empty() && !i.eq_ignore_ascii_case("MSSQLSERVER"))
 }
 
-/// Build the `BACKUP` statement (see [`backup_statement`]) and run it over an
-/// open connection. Shared by the local VDI path and the relay proxy path.
-pub(crate) async fn issue_backup(
-    client: &mut SqlClient,
-    database: &str,
-    set_name: &str,
-    backup_type: SqlBackupType,
-    copy_only: bool,
-) -> anyhow::Result<()> {
-    let sql = backup_statement(database, set_name, backup_type, copy_only)?;
-    client.simple_query(sql).await?.into_results().await?;
-    Ok(())
-}
-
-/// Read the just-written backup's chain metadata from `msdb.dbo.backupset`
-/// (the newest row for the database) as JSON, for the snapshot's meta blob.
-/// Plain T-SQL: works against local and remote instances alike.
-pub(crate) async fn query_backup_meta(
-    client: &mut SqlClient,
-    database: &str,
-) -> anyhow::Result<Vec<u8>> {
-    let db = database.replace('\'', "''");
-    let sql = format!(
-        "SELECT TOP 1 CONVERT(varchar(40), first_lsn) AS first_lsn, \
-         CONVERT(varchar(40), last_lsn) AS last_lsn, \
-         CONVERT(varchar(40), database_backup_lsn) AS db_backup_lsn, \
-         [type] AS btype, \
-         DATEDIFF_BIG(SECOND, '1970-01-01', backup_finish_date) \
-           - (DATEDIFF(MINUTE, GETUTCDATE(), GETDATE()) * 60) AS finish_unix \
-         FROM msdb.dbo.backupset WHERE database_name = N'{db}' ORDER BY backup_set_id DESC"
-    );
-    let row = client
-        .simple_query(sql)
-        .await?
-        .into_row()
-        .await?
-        .context("no msdb.dbo.backupset row for the database")?;
-    let btype = row.get::<&str, _>("btype").unwrap_or("D");
-    let kind = if btype.eq_ignore_ascii_case("L") {
-        "log"
-    } else {
-        "full"
-    }
-    .to_string();
-    let backup_time = row.get::<i64, _>("finish_unix").unwrap_or(0);
-    let first_lsn = row
-        .get::<&str, _>("first_lsn")
-        .unwrap_or_default()
-        .to_string();
-    let last_lsn = row
-        .get::<&str, _>("last_lsn")
-        .unwrap_or_default()
-        .to_string();
-    let database_backup_lsn = row
-        .get::<&str, _>("db_backup_lsn")
-        .unwrap_or_default()
-        .to_string();
-    // Drop the borrow of `client` from the row before the next query.
-    drop(row);
-    let files = query_db_files(client, database).await.unwrap_or_default();
-    let meta = crate::sql::backupmeta::SqlBackupMeta {
-        kind,
-        backup_time,
-        first_lsn,
-        last_lsn,
-        database_backup_lsn,
-        files,
-    };
-    Ok(serde_json::to_vec(&meta)?)
-}
-
-/// The database's logical files at backup time (name, physical path, and whether
-/// it is a log file), so a renamed restore can relocate them without a second
-/// read of the backup.
-pub(crate) async fn query_db_files(
-    client: &mut SqlClient,
-    database: &str,
-) -> anyhow::Result<Vec<crate::sql::backupmeta::SqlBackupFile>> {
-    let db = database.replace('\'', "''");
-    let sql = format!(
-        "SELECT name, physical_name, type_desc FROM sys.master_files \
-         WHERE database_id = DB_ID(N'{db}')"
-    );
-    let results = client.simple_query(sql).await?.into_results().await?;
-    let rows = results.into_iter().next().unwrap_or_default();
-    Ok(rows
-        .into_iter()
-        .map(|row| crate::sql::backupmeta::SqlBackupFile {
-            logical: row.get::<&str, _>("name").unwrap_or_default().to_string(),
-            physical: row
-                .get::<&str, _>("physical_name")
-                .unwrap_or_default()
-                .to_string(),
-            is_log: row
-                .get::<&str, _>("type_desc")
-                .map(|t| t.eq_ignore_ascii_case("LOG"))
-                .unwrap_or(false),
-        })
-        .collect())
-}
-
-/// Combine the two halves of a VDI-to-PBS backup into one result.
-///
-/// `backup` is the `BACKUP DATABASE` statement outcome; `upload` is the PBS
-/// upload outcome. A PBS upload failure breaks the device stream, which in turn
-/// makes `BACKUP` fail, so when both fail the PBS error is usually the root
-/// cause: report it first and include the `BACKUP` error too. Kept
-/// cross-platform (not inside the Windows-only module) so this logic is
-/// typechecked on every build.
-pub(crate) fn combine_pbs_result(
-    backup: anyhow::Result<()>,
-    upload: pbs_client::Result<BackupStats>,
-) -> anyhow::Result<BackupStats> {
-    match (backup, upload) {
-        (Ok(()), Ok(stats)) => Ok(stats),
-        (Ok(()), Err(pbs)) => Err(anyhow::Error::new(pbs).context("PBS upload failed")),
-        (Err(sql), Ok(_)) => Err(sql.context("BACKUP failed")),
-        (Err(sql), Err(pbs)) => Err(anyhow::anyhow!(
-            "PBS upload failed: {:#}; BACKUP also failed: {sql:#}",
-            anyhow::Error::new(pbs)
-        )),
-    }
-}
-
 /// Combine the two halves of a VDI-to-file backup. `bytes` is the device-loop
 /// byte count. A failed `BACKUP` is the source of truth even if the device
 /// drained cleanly.
+#[cfg(test)]
 fn combine_file_result(
     backup: anyhow::Result<()>,
     device: anyhow::Result<u64>,
@@ -187,6 +58,7 @@ fn combine_file_result(
 /// is to back up and truncate the transaction log so it does not grow without
 /// bound (a copy-only log backup would not truncate). Cross-platform so the SQL
 /// text is typechecked and unit-tested on every build.
+#[cfg(test)]
 fn backup_statement(
     database: &str,
     set_name: &str,
@@ -230,6 +102,7 @@ pub(crate) struct ChannelReader {
 }
 
 impl ChannelReader {
+    #[cfg(test)]
     pub(crate) fn new(rx: Receiver<Vec<u8>>, done: Receiver<bool>) -> Self {
         Self::with_failure(
             rx,
@@ -294,44 +167,6 @@ impl Read for ChannelReader {
         self.pos += n;
         Ok(n)
     }
-}
-
-/// Back up `database` over VDI, writing the native backup stream to
-/// `output_path`. The connection issuing `BACKUP` must be `sysadmin`.
-#[cfg(not(windows))]
-pub async fn backup_database_to_file(
-    _server: &str,
-    _port: Option<u16>,
-    _auth: &SqlAuth,
-    _password: Option<&str>,
-    _trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
-    _database: &str,
-    _output_path: &str,
-) -> anyhow::Result<u64> {
-    anyhow::bail!("VDI backup is only available on Windows")
-}
-
-/// Back up `database` over VDI, streaming it to PBS as a dynamic-index snapshot.
-#[cfg(not(windows))]
-#[allow(clippy::too_many_arguments)]
-pub async fn backup_database_to_pbs<F: FnMut(&BackupProgress) + Send>(
-    _server: &str,
-    _port: Option<u16>,
-    _auth: &SqlAuth,
-    _password: Option<&str>,
-    _trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
-    _database: &str,
-    _params: &SessionParams,
-    _archive_name: &str,
-    _crypt: Option<CryptConfig>,
-    _compress: bool,
-    _total_estimate: u64,
-    _on_progress: F,
-    _cancel: CancellationToken,
-    _backup_type: SqlBackupType,
-    _copy_only: bool,
-) -> anyhow::Result<BackupStats> {
-    anyhow::bail!("VDI backup is only available on Windows")
 }
 
 /// Restore `target_database` over VDI from a previously-downloaded native backup
@@ -416,8 +251,8 @@ pub async fn restore_chain_streamed(
 
 #[cfg(windows)]
 pub use windows_impl::{
-    backup_database_to_file, backup_database_to_pbs, relay_backup_device, relay_restore_device,
-    restore_chain, restore_chain_streamed, restore_database_from_image, restore_database_streamed,
+    relay_backup_device, relay_restore_device, restore_chain, restore_chain_streamed,
+    restore_database_from_image, restore_database_streamed,
 };
 
 #[cfg(windows)]
@@ -427,13 +262,9 @@ mod windows_impl {
     #![allow(non_snake_case)]
 
     use std::ffi::c_void;
-    use std::fs::File;
-    use std::io::Write;
-    use std::sync::mpsc::SyncSender;
 
     use anyhow::Context;
-    use pbs_client::{BackupProgress, BackupStats, CryptConfig, SessionParams};
-    use pbsgui_ipc::{SqlAuth, SqlBackupType};
+    use pbsgui_ipc::SqlAuth;
     use tiberius::Row;
     use tokio_util::sync::CancellationToken;
     use uuid::Uuid;
@@ -443,8 +274,8 @@ mod windows_impl {
         COINIT_MULTITHREADED,
     };
 
-    use super::ChannelReader;
     use crate::sql::probe::{self, SqlClient};
+    use pbs_client::{CryptConfig, SessionParams};
 
     // The coclass CLSID equals IID_IClientVirtualDeviceSet (see vdiguid.h /
     // research/notes/08-vdi-abi.md).
@@ -525,9 +356,6 @@ mod windows_impl {
 
     /// Where the device loop writes the backup stream.
     enum Sink {
-        File(File),
-        /// Bounded channel to the PBS uploader; full = backpressure onto SQL.
-        Channel(SyncSender<Vec<u8>>),
         /// Bounded channel to the relay data socket (the thin-agent mode);
         /// full = backpressure onto SQL, closed = the proxy stopped consuming.
         Relay(tokio::sync::mpsc::Sender<Vec<u8>>),
@@ -536,10 +364,6 @@ mod windows_impl {
     impl Sink {
         fn write(&mut self, data: &[u8]) -> std::io::Result<()> {
             match self {
-                Sink::File(file) => file.write_all(data),
-                Sink::Channel(tx) => tx.send(data.to_vec()).map_err(|_| {
-                    std::io::Error::new(std::io::ErrorKind::BrokenPipe, "PBS upload stopped")
-                }),
                 Sink::Relay(tx) => tx.blocking_send(data.to_vec()).map_err(|_| {
                     std::io::Error::new(
                         std::io::ErrorKind::BrokenPipe,
@@ -548,159 +372,10 @@ mod windows_impl {
                 }),
             }
         }
-
-        fn flush(&mut self) {
-            if let Sink::File(file) = self {
-                let _ = file.flush();
-            }
-        }
     }
 
     fn wide(value: &str) -> Vec<u16> {
         value.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    pub async fn backup_database_to_file(
-        server: &str,
-        port: Option<u16>,
-        auth: &SqlAuth,
-        password: Option<&str>,
-        trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
-        database: &str,
-        output_path: &str,
-    ) -> anyhow::Result<u64> {
-        let mut client = probe::connect(server, port, auth, password, trust).await?;
-        let set_name = format!("pbsgui-{}", Uuid::new_v4());
-
-        if let Some(parent) = std::path::Path::new(output_path).parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let file = File::create(output_path)
-            .with_context(|| format!("creating backup file {output_path}"))?;
-
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<anyhow::Result<()>>();
-        let loop_name = set_name.clone();
-        let instance = super::instance_of(server).map(str::to_string);
-        // The to-file validation path is short and not user-cancellable.
-        let cancel = CancellationToken::new();
-        let device_loop = tokio::task::spawn_blocking(move || {
-            run_device_loop(
-                &loop_name,
-                instance.as_deref(),
-                Sink::File(file),
-                ready_tx,
-                cancel,
-            )
-        });
-
-        ready_rx
-            .await
-            .map_err(|_| anyhow::anyhow!("VDI thread exited before signaling readiness"))??;
-
-        // The ad-hoc "to file" path is always a full, copy-only backup.
-        let backup =
-            super::issue_backup(&mut client, database, &set_name, SqlBackupType::Full, true).await;
-        let device_result = device_loop
-            .await
-            .map_err(|e| anyhow::anyhow!("VDI thread panicked: {e}"))?;
-
-        super::combine_file_result(backup, device_result)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn backup_database_to_pbs<F: FnMut(&BackupProgress) + Send>(
-        server: &str,
-        port: Option<u16>,
-        auth: &SqlAuth,
-        password: Option<&str>,
-        trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
-        database: &str,
-        params: &SessionParams,
-        archive_name: &str,
-        crypt: Option<CryptConfig>,
-        compress: bool,
-        total_estimate: u64,
-        on_progress: F,
-        cancel: CancellationToken,
-        backup_type: SqlBackupType,
-        copy_only: bool,
-    ) -> anyhow::Result<BackupStats> {
-        let mut client = probe::connect(server, port, auth, password, trust).await?;
-        let set_name = format!("pbsgui-{}", Uuid::new_v4());
-
-        // Bounded so SQL throttles to the PBS upload rate rather than buffering
-        // the whole database in memory.
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
-        // Carries the BACKUP statement's verdict to the reader so it commits only a
-        // complete stream (see ChannelReader). A dropped sender (a cancelled run)
-        // reads as failure, so a cancelled backup never commits a partial snapshot.
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<bool>();
-
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<anyhow::Result<()>>();
-        let loop_name = set_name.clone();
-        let loop_cancel = cancel.clone();
-        let instance = super::instance_of(server).map(str::to_string);
-        let device_loop = tokio::task::spawn_blocking(move || {
-            run_device_loop(
-                &loop_name,
-                instance.as_deref(),
-                Sink::Channel(tx),
-                ready_tx,
-                loop_cancel,
-            )
-        });
-
-        ready_rx
-            .await
-            .map_err(|_| anyhow::anyhow!("VDI thread exited before signaling readiness"))??;
-
-        // BACKUP (pushes bytes into the device) and the PBS upload (drains them)
-        // run concurrently; the device loop bridges the two on its own thread.
-        // After BACKUP yields its LSNs, send the chain metadata to the uploader so
-        // it lands in the snapshot before finalisation (point-in-time restore reads
-        // it to order the chain). A dropped sender (BACKUP failed) means no blob.
-        let (meta_tx, meta_rx) = tokio::sync::oneshot::channel::<(String, Vec<u8>)>();
-        let backup_and_meta = async {
-            // Own the verdict sender here so a dropped (cancelled) future drops it,
-            // which the reader treats as a truncated stream.
-            let done_tx = done_tx;
-            let result =
-                super::issue_backup(&mut client, database, &set_name, backup_type, copy_only).await;
-            // Report the verdict before anything else, so even a metadata-query
-            // failure on an otherwise successful backup still commits.
-            let _ = done_tx.send(result.is_ok());
-            if result.is_ok() {
-                match super::query_backup_meta(&mut client, database).await {
-                    Ok(meta) => {
-                        let _ = meta_tx
-                            .send((crate::sql::backupmeta::META_BLOB_NAME.to_string(), meta));
-                    }
-                    Err(e) => tracing::warn!("could not read backup metadata: {e:#}"),
-                }
-            }
-            result
-        };
-        let upload_fut = pbs_client::backup_dynamic_reader(
-            params,
-            archive_name,
-            true,
-            compress,
-            ChannelReader::new(rx, done_rx),
-            total_estimate,
-            Some(meta_rx),
-            crypt,
-            on_progress,
-        );
-        let (backup, upload) = tokio::join!(backup_and_meta, upload_fut);
-
-        let device_result = device_loop
-            .await
-            .map_err(|e| anyhow::anyhow!("VDI thread panicked: {e}"))?;
-
-        // The device-loop result only matters when it is the lone failure; the
-        // BACKUP and PBS errors are more informative when present.
-        let _ = device_result;
-        super::combine_pbs_result(backup, upload)
     }
 
     /// A source of bytes for a RESTORE: fill `out` as much as possible, returning
@@ -1317,22 +992,6 @@ mod windows_impl {
         }
     }
 
-    /// Run the COM device-set lifecycle on the current (blocking) thread:
-    /// initialize COM, create the device set, signal `ready` (so the caller can
-    /// issue the BACKUP/RESTORE statement), run `body`, then close.
-    fn run_device_loop(
-        set_name: &str,
-        instance: Option<&str>,
-        sink: Sink,
-        ready: tokio::sync::oneshot::Sender<anyhow::Result<()>>,
-        cancel: CancellationToken,
-    ) -> anyhow::Result<u64> {
-        let mut sink = sink;
-        run_device_session(set_name, instance, ready, |vds| {
-            drain_device(vds, set_name, &mut sink, &cancel)
-        })
-    }
-
     /// The relay agent's backup device session: create the set for `instance`,
     /// signal `ready` (the proxy issues BACKUP only after this), and drain the
     /// device into `tx` toward the data socket. Blocking; run on a COM thread.
@@ -1500,7 +1159,7 @@ mod windows_impl {
                     }
                 }
                 VDC_FLUSH => {
-                    sink.flush();
+                    // Native backups flush their disk files; VDI restore transport has no file sink.
                     ERROR_SUCCESS
                 }
                 VDC_CLEAR_ERROR => ERROR_SUCCESS,

@@ -5,7 +5,7 @@ use super::{
     provision::{self, ident, literal},
 };
 use anyhow::{ensure, Context};
-use pbs_client::{BackupStats, CryptConfig, SessionParams};
+use pbs_client::{BackupStats, CryptConfig};
 use pbsgui_ipc::{Reply, SqlBackupType, SqlConnection, SqlReplica, SqlStaging};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
@@ -74,7 +74,6 @@ pub struct State {
     pub preferred: bool,
     pub simple: bool,
     pub read_only: bool,
-    pub primary: String,
     pub fork: String,
     pub can_log: bool,
 }
@@ -148,6 +147,34 @@ pub fn has_pending_pbs(server: &str) -> anyhow::Result<bool> {
     Ok(pending()?
         .iter()
         .any(|p| p["pbs_server"].as_str() == Some(server)))
+}
+
+/// Recover access without retargeting a backup. Passwords live outside the
+/// profile; certificate pins may be explicitly reviewed and rotated in place.
+pub(crate) fn recovery_compatible(old: &SqlConnection, new: &SqlConnection) -> bool {
+    fn stable(connection: &SqlConnection) -> Value {
+        let mut value = serde_json::to_value(connection).expect("SQL profile serialization");
+        value.as_object_mut().unwrap().remove("name");
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("trust_server_certificate");
+        for replica in value["replicas"].as_array_mut().unwrap() {
+            replica
+                .as_object_mut()
+                .unwrap()
+                .remove("trust_server_certificate");
+        }
+        value
+    }
+    stable(old) == stable(new)
+}
+
+fn recovery_target(connection: &SqlConnection, source: &SqlReplica) -> SqlReplica {
+    all_targets(connection)
+        .into_iter()
+        .find(|t| provision::same_server(&t.server, &source.server) && t.port == source.port)
+        .unwrap_or_else(|| source.clone())
 }
 
 pub async fn module(
@@ -234,7 +261,6 @@ pub async fn state(client: &mut SqlClient, database: &str) -> anyhow::Result<Sta
         preferred,
         simple: text(row, "recovery_model_desc") == "SIMPLE",
         read_only: row.get::<i32, _>("read_only") == Some(1),
-        primary: text(row, "primary_replica"),
         fork: text(row, "recovery_fork"),
         can_log: row.get::<i32, _>("can_log") == Some(1),
     })
@@ -270,6 +296,15 @@ async fn connect_target(
     )
     .await
 }
+fn choose_candidate(states: &[State], plan: PlanKind, needs_full: bool) -> Option<usize> {
+    if plan == PlanKind::PointInTime && needs_full {
+        states
+            .iter()
+            .position(|s| matches!(s.role, Role::Primary | Role::Standalone))
+    } else {
+        states.iter().position(|s| s.preferred)
+    }
+}
 async fn route(
     connection: &SqlConnection,
     password: Option<&str>,
@@ -301,13 +336,8 @@ async fn route(
         errors.join("; ")
     );
     let needs_full = matches!(run, crate::backup::SqlRun::Full) || !full;
-    let index = if plan == PlanKind::PointInTime && needs_full {
-        candidates
-            .iter()
-            .position(|(_, _, s)| matches!(s.role, Role::Standalone | Role::Primary))
-    } else {
-        candidates.iter().position(|(_, _, s)| s.preferred)
-    };
+    let states: Vec<_> = candidates.iter().map(|(_, _, s)| s.clone()).collect();
+    let index = choose_candidate(&states, plan, needs_full);
     let index=index.context("No eligible approved replica is reachable. Use the original connection's credential wizard to discover/review primary and secondary endpoints and certificates; no separate saved connection is required")?;
     let (target, client, state) = candidates.swap_remove(index);
     let kind = if plan == PlanKind::PointInTime && !needs_full {
@@ -589,10 +619,7 @@ async fn complete_metadata(
     password: Option<&str>,
     j: &mut Journal,
 ) -> anyhow::Result<()> {
-    let target = all_targets(connection)
-        .into_iter()
-        .find(|t| provision::same_server(&t.server, &j.source.server))
-        .unwrap_or_else(|| j.source.clone());
+    let target = recovery_target(connection, &j.source);
     let mut client = connect_target(connection, password, &target).await?;
     let (meta, active) = read_meta(&mut client, j).await?;
     if let Some(meta) = meta {
@@ -651,6 +678,10 @@ fn staged_file(j: &Journal) -> anyhow::Result<PathBuf> {
 fn relay() -> anyhow::Result<&'static crate::relay::server::RelayServer> {
     crate::relay::server::global()
         .context("Native staging needs the configured relay proxy running")
+}
+fn validate_relay_host(sql_host: &str, agent_host: &str) -> anyhow::Result<()> {
+    ensure!(!sql_host.is_empty() && !agent_host.is_empty() && provision::same_server(sql_host,agent_host),"Relay staging is on {agent_host}, but the connected SQL instance runs on {sql_host}. Select the relay on the SQL host or use UNC staging. No native backup was started.");
+    Ok(())
 }
 fn operation_file(j: &Journal) -> String {
     format!(
@@ -907,7 +938,8 @@ async fn one(
         ensure!(journal.version==1&&journal.job_id==job,"An unresolved backup for this database belongs to another job; retry that job before creating more backups");
         let mut failed_without_completion = false;
         if journal.meta.is_none() && journal.known_failed {
-            let mut client = connect_target(connection, password, &journal.source).await?;
+            let target = recovery_target(connection, &journal.source);
+            let mut client = connect_target(connection, password, &target).await?;
             let (meta, active) = read_meta(&mut client, &journal).await?;
             ensure!(!active, "The previous SQL operation is still active");
             if let Some(meta) = meta {
@@ -1042,23 +1074,23 @@ async fn create_and_upload(
         "bak"
     };
     let filename = format!("{operation}.{extension}");
+    let machine=client.simple_query("SELECT CAST(ISNULL(SERVERPROPERTY('ComputerNamePhysicalNetBIOS'),SERVERPROPERTY('MachineName')) AS nvarchar(128)) AS machine_name").await?.into_row().await?.context("Cannot determine physical SQL host")?;
+    let sql_machine = text(&machine, "machine_name");
     let preflight = if let Some(agent) = &relay_agent {
+        let host = relay()?
+            .agents()
+            .into_iter()
+            .find(|a| a.name == *agent)
+            .context("Configured relay is not connected")?
+            .host;
+        validate_relay_host(&sql_machine, &host)?;
         relay()?
             .stage(agent, crate::relay::proto::StageAction::Prepare, &filename)
             .await?
             .0
     } else {
         // A local drive on DB02 is not the local drive on the DB01 engine.
-        let machine = client
-            .simple_query(
-                "SELECT CAST(SERVERPROPERTY('MachineName') AS nvarchar(128)) AS machine_name",
-            )
-            .await?
-            .into_row()
-            .await?
-            .context("Cannot determine SQL host")?;
         let local = std::env::var("COMPUTERNAME").unwrap_or_default();
-        let sql_machine = text(&machine, "machine_name");
         ensure!(provision::same_server(&sql_machine,&local)||stage.sql_path.starts_with("\\\\")||stage.sql_path.starts_with("//"),"Remote SQL needs a UNC SQL-visible path on the staging host; a local drive path would write on the remote SQL machine. Configure a relay or a protected UNC share.");
         staging_preflight(stage).await?
     };
@@ -1246,3 +1278,6 @@ pub async fn readiness(
     checks.push(pbsgui_ipc::SqlCheck{name:"Native backup readiness".into(),status:if result.is_ok(){pbsgui_ipc::CheckStatus::Ok}else{pbsgui_ipc::CheckStatus::Fail},detail:result.err().map(|e|format!("{e:#}")).unwrap_or_else(||"Selected database permissions, replica routing and local staging checks passed".into()),hint:Some("SQL service write access is verified by BACKUP itself. Provision only CONNECT/BACKUP DATABASE and optional BACKUP LOG; never add sysadmin to fix routine backups.".into())});
     checks
 }
+
+#[cfg(test)]
+mod tests;

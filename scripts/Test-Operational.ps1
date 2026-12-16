@@ -70,6 +70,9 @@ switch ($Profile) {
             Invoke-OperationalTool ([Environment]::ProcessPath) @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-Installer.ps1')) | Out-Null
             Invoke-OperationalTool ([Environment]::ProcessPath) @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-Maintenance.ps1')) | Out-Null
         }
+        Invoke-OperationalCheck 'OFF-13' 'Offline restricted SQL credential script generation' {
+            Invoke-OperationalTool ([Environment]::ProcessPath) @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-SqlCredentials.ps1')) | Out-Null
+        }
         if ($IsWindows -and $canTestPipes) {
             Invoke-OperationalCheck 'OFF-11' 'Configuration ownership, ACLs and reparse rejection' {
                 $security=Invoke-OperationalTool $cargo @('test','--locked','-p','pbsgui-core','security_hardening','--','--ignored')
