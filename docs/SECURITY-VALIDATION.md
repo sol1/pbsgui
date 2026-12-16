@@ -84,6 +84,14 @@ is required just for discovery. TLS signatures remain checked during preview.
 
 ## Recorded scanner results
 
+Core 6's first scan found zero dependency vulnerabilities/advisory warnings and
+zero warning/error source findings or medium/high workflow findings. The history
+secret scan flagged the Cargo workspace line listing `vendor/winauth` and
+`vendor/tiberius` as a generic API key. These are directory names, not credentials.
+`.gitleaksignore` records only that exact historical commit/file/rule/line
+fingerprint; no path, credential pattern or rule is excluded globally. The final
+release must pass a fresh complete scan with that reviewed exception.
+
 The local remediation scans on 2026-12-15 used:
 
 | Check | Tool | Result |
