@@ -3,6 +3,7 @@ pub mod diagnostics;
 pub mod server;
 #[cfg(windows)]
 mod service;
+mod settings;
 pub mod tls;
 
 use anyhow::Context;
@@ -129,14 +130,7 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         Command::Serve
     });
     match command {
-        Command::Serve => {
-            let mut config = Config::load(&path)?;
-            if !config.enabled {
-                anyhow::bail!("web interface is disabled; enable it with pbsgui-config");
-            }
-            tls::prepare(&mut config, &path).await?;
-            server::serve(config).await
-        }
+        Command::Serve => server::serve_config(path).await,
         Command::Configure => configure(&path).await,
         Command::Show => {
             show(&Config::load(&path)?);

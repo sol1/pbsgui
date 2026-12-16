@@ -12,7 +12,6 @@ struct Fixture {
     url: String,
     cookie: String,
     key: String,
-    config: pbsgui_web::config::Config,
     engine: tokio::task::JoinHandle<()>,
     web: tokio::task::JoinHandle<anyhow::Result<()>>,
 }
@@ -55,22 +54,36 @@ impl Fixture {
         };
         let key = config.rotate_key();
         let url = config.public_url.clone();
-        let c = config.clone();
-        let web = tokio::spawn(pbsgui_web::server::serve(c));
+        let path = dir.path().join("web.json");
+        config.save(&path).unwrap();
+        let mut web = tokio::spawn(pbsgui_web::server::serve_config(path));
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(1))
+            .build()
+            .unwrap();
+        let mut ready = false;
         for _ in 0..200 {
-            if reqwest::get(format!("{url}/health/live")).await.is_ok() {
+            if client
+                .get(format!("{url}/health/live"))
+                .send()
+                .await
+                .is_ok_and(|response| response.status().is_success())
+            {
+                ready = true;
                 break;
             }
-            assert!(!web.is_finished(), "HTTP host failed to start");
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            if web.is_finished() {
+                panic!("HTTP host failed to start: {:?}", (&mut web).await);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        assert!(ready, "HTTP host did not become healthy");
         let mut fixture = Self {
             _dir: dir,
             socket,
             url,
             cookie: String::new(),
             key,
-            config,
             engine,
             web,
         };
@@ -245,28 +258,87 @@ async fn operational_connection_secrets_remain_server_side_across_interfaces() {
 async fn operational_web_restart_revokes_sessions_without_breaking_cli_access() {
     let mut fixture = Fixture::start().await;
     let old_cookie = fixture.cookie.clone();
-    fixture.web.abort();
-    let _ = (&mut fixture.web).await;
-    let config = fixture.config.clone();
-    fixture.web = tokio::spawn(pbsgui_web::server::serve(config));
-    for _ in 0..200 {
-        if reqwest::get(format!("{}/health/live", fixture.url))
-            .await
-            .is_ok()
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let response = reqwest::Client::new()
-        .get(format!("{}/api/info", fixture.url))
-        .header("cookie", old_cookie)
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .build()
+        .unwrap();
+    let view: Value = client
+        .get(format!("{}/api/settings", fixture.url))
+        .header("cookie", &old_cookie)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(view["can_restart"], true);
+    let mut update = view["saved"].clone();
+    update["revision"] = view["revision"].clone();
+    update["session_minutes"] = json!(45);
+    let response = client
+        .put(format!("{}/api/settings", fixture.url))
+        .header("x-pbsgui-client", "web")
+        .header("cookie", &old_cookie)
+        .json(&update)
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 401);
+    assert_eq!(response.status(), 200);
+    let saved: Value = response.json().await.unwrap();
+    let response = client
+        .post(format!("{}/api/settings/restart", fixture.url))
+        .header("x-pbsgui-client", "web")
+        .header("cookie", &old_cookie)
+        .json(&json!({"revision":saved["revision"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 202);
+    let _: Value = response.json().await.unwrap();
+    assert!(fixture.cli(&["status"]).await.status.success());
+    // A health response may still come from the listener draining the restart
+    // acknowledgement. Session revocation proves the replacement is serving.
+    let mut restarted = false;
+    for _ in 0..200 {
+        if client
+            .get(format!("{}/api/info", fixture.url))
+            .header("cookie", &old_cookie)
+            .send()
+            .await
+            .is_ok_and(|response| response.status() == 401)
+        {
+            restarted = true;
+            break;
+        }
+        if fixture.web.is_finished() {
+            panic!(
+                "HTTP host stopped during restart: {:?}",
+                (&mut fixture.web).await
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        restarted,
+        "replacement listener did not revoke the old session"
+    );
+    assert!(
+        !fixture.web.is_finished(),
+        "managed host must remain running"
+    );
     assert!(fixture.cli(&["status"]).await.status.success());
     fixture.login().await;
+    let view: Value = client
+        .get(format!("{}/api/settings", fixture.url))
+        .header("cookie", &fixture.cookie)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(view["active"]["session_minutes"], 45);
+    assert_eq!(view["restart_required"], false);
     assert_eq!(
         fixture.web_request(json!({"request":"ping"})).await["reply"],
         "pong"

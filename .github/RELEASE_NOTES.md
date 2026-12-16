@@ -1,59 +1,34 @@
-# PBSGui Cormier Core 0.4.0-cormier-core.3
+# PBSGui Cormier Core 0.4.0-cormier-core.4
 
-This fork prerelease includes merged PRs [#4](https://github.com/cormierconsulting/pbsgui/pull/4) and [#5](https://github.com/cormierconsulting/pbsgui/pull/5).
+This unsigned fork prerelease fixes form creation over HTTP and adds a standalone web Settings page for PBSGui's own configuration.
 
-## Changes in cormier-core.3
+## Changes in cormier-core.4
 
-- `pbsgui-engine port-access` offers **Try to enable**, **Show command** and Cancel, with `--try-enable` and `--show-command` flags. Redirected input safely defaults to printing the command. The owned inbound TCP rule covers Domain/Private networks, allows any remote address and refuses foreign ownership. It does not change the listener or Public profiles.
-- Graphical/console setup offers local uninstall and explicit **full wipe**. Removal discovers standard, registered and service install directories; removes application files/services, PATH entries, registrations/shortcuts and documented installer/helper/manual firewall rules.
-- Full wipe additionally removes local settings, generated TLS files, app-specific WebView storage and PBSGui credentials under SYSTEM and the invoking account. Other accounts require their own credential cleanup; custom service accounts block wipe before service removal. Errors report incomplete removal.
-- WinRM setup is optional and off by default. It preserves Windows authentication defaults, restores prior built-in firewall enablement and creates an owned TCP 5985 rule (WinRM service, Domain/Private, LocalSubnet). Uninstall removes that rule; shared Windows service/listeners remain configured.
-- Local install/uninstall works without WinRM. Remote diagnostics retain authentication errors such as `0x80090350`, support explicitly prompted credentials and state that no remote install/uninstall occurred. TrustedHosts, Basic/unencrypted authentication and certificate verification are not weakened.
-- New tests cover firewall ownership/lifecycle, uninstall versus wipe, wrong-host/reparse/broad-path rejection, WinRM failure/restoration and protected SYSTEM helper transport using a harmless fixture. Both release ZIPs undergo native lifecycle/HTTPS checks before publication.
+- Fix `TypeError: crypto.randomUUID is not a function` when testing/saving SQL connections over HTTP. PBS connections and the job wizard use the same fix. A cryptographic UUID v4 fallback uses `crypto.getRandomValues`; existing IDs are preserved during editing.
+- Add **Settings** in the web navigation for listener IP:port, TLS enforcement, session timeout and optional browser URL restrictions.
+- Show saved and running settings separately. Saving stages changes; **Restart web interface** applies them and revokes browser sessions without restarting the backup engine or its jobs.
+- Manage certificates separately: choose the automatic machine identity or install a matching PEM certificate/chain and private key. Certificate actions do not turn TLS on/off. Responses show public fingerprints and never expose private keys or the administrator access-key hash.
+- Require the active HTTPS interface for private-key uploads. From HTTP, enable TLS with the machine certificate and restart first, or import the pair locally with pbsgui-config. A CA-issued certificate is not required.
+- Validate configuration before saving, reject stale revisions and unknown privileged fields, reserve changed ports before disconnecting, and retain/restore a working listener when binding fails. Local configuration remains available for recovery.
+- Add frontend form/settings regressions and native tests for port moves, HTTP/HTTPS switching, certificate replacement, session revocation and binding conflicts.
 
-## Engine firewall helper
+## Using Settings
 
-Run locally; applying the rule requires an elevated administrator console:
+1. Install/update the Web or All components, sign in, and open **Settings**.
+2. Change the listener, TLS enforcement, session timeout or URL restrictions and select **Save settings**.
+3. Select **Restart web interface**, then follow the reconnect link and sign in again.
+4. For a replacement certificate, use **Settings → Certificates** over the active HTTPS connection, select matching PEM files (up to 256 KiB each), install, then restart separately.
 
-```powershell
-.\pbsgui-engine.exe port-access --port 8097
-.\pbsgui-engine.exe port-access --port 8097 --show-command
-.\pbsgui-engine.exe port-access --port 8097 --try-enable
-```
+The web host keeps the existing defaults: `0.0.0.0:8079`, TLS off, URL restrictions off. Administrator sign-in remains required. HTTP form creation works without enabling TLS. Private-key uploads deliberately require HTTPS.
 
-Opening 8097 does not move an existing 8079 listener. To change it too:
+Port/firewall policy is separate from the listener configuration. Core 3's `pbsgui-engine port-access --port 8097` still offers Try to enable / Show command; confirm inbound access from another machine. Local `pbsgui-config` remains available for all configuration and recovery.
 
-```powershell
-.\pbsgui-config.exe set --listen 0.0.0.0:8097 --enforce-tls false --restrict-public-url false
-.\pbsgui-config.exe service restart
-.\pbsgui-config.exe test --json
-```
+## Installation and compatibility
 
-From another computer run `Test-NetConnection SERVER -Port 8097`. Local checks and saved allow rules do not prove inbound firewall/routing access.
+Desktop, Web, CLI and All remain available. WebView2 is installed only for Desktop/All. Core 3's local uninstall/full wipe, firewall cleanup and optional WinRM management remain included. Existing saved listener, transport and connection settings are preserved on upgrade.
 
-## Local maintenance
+Windows numeric product/file metadata remains **0.4.0**. Use `pbsgui-engine.exe version` to identify **0.4.0-cormier-core.4**. Older releases may reject fields saved by newer configuration versions; downgrade is not an automatic reverse configuration migration.
 
-Run from the extracted Core 3 package or installation, locally on the target in elevated Windows PowerShell 5.1:
+This is an unsigned prerelease. HTTP traffic is unencrypted unless TLS is enabled. A machine certificate may produce a browser trust warning. No live server deployment, SQL/PBS change or wipe is performed by publishing the release. Automated checks do not replace live Server Core, PBS/SQL/VSS recovery or reboot qualification.
 
-```powershell
-.\Manage-PBSGui.ps1 -Operation Inventory
-.\Manage-PBSGui.ps1 -Operation Uninstall -ExpectedComputerName SERVER
-# Destructive: also remove local settings, certificates and encryption keys.
-.\Manage-PBSGui.ps1 -Operation Uninstall -Wipe -ExpectedComputerName SERVER
-# Optional Windows remoting setup:
-.\Manage-PBSGui.ps1 -Operation EnableWinRM
-# Or restrict WinRM to a specific administrator/VPN address:
-.\Manage-PBSGui.ps1 -Operation EnableWinRM -WinRMRemoteAddress 10.10.200.105
-```
-
-Unattended setup supports `/S /UNINSTALL /WIPE`; the installed uninstaller supports `/S /WIPE`. Console setup supports `-EnableWinRM`; graphical setup supports `/ENABLEWINRM`. Historical credentials under other Windows accounts must be cleared while signed in as each account, with `Manage-PBSGui.ps1 -Operation PurgeCurrentUserCredentials`.
-
-## Installation, upgrades and boundaries
-
-Desktop, Web, CLI and All selections remain available. WebView2 is installed only for Desktop/All. PATH, web firewall and WinRM setup are opt-in. Core 2 transport defaults remain: new web configurations listen on `0.0.0.0:8079`, TLS enforcement and URL restrictions default off, and existing explicit settings survive upgrades. Browser authentication is required. Enabling TLS uses an automatic machine certificate until a replacement is installed separately.
-
-Windows numeric product/file metadata remains **0.4.0**. Use `pbsgui-engine.exe version` to identify **0.4.0-cormier-core.3**. Previous releases may reject fields saved by Core 2/3; downgrade is not an automatic reverse configuration migration.
-
-This is an unsigned fork prerelease. Wipe destroys local encryption keys, while remote PBS backups, SQL databases, external certificate files and shared Windows components remain. Other-user vault cleanup must be verified separately. HTTP is unencrypted unless TLS is enabled. Automated scans/tests do not replace live Server Core, PBS/SQL/VSS recovery or reboot qualification. No server deployment or wipe is performed by publishing this release.
-
-[Installation and maintenance](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.3/docs/INSTALLATION.md) | [Server Core](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.3/docs/SERVER-CORE.md) | [CLI/firewall helper](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.3/docs/CLI.md) | [Security](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.3/docs/SECURITY-VALIDATION.md) | [Wiki](https://github.com/cormierconsulting/pbsgui/wiki)
+[Browser settings](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.4/docs/SERVER-CORE.md#browser-settings) | [Installation](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.4/docs/INSTALLATION.md) | [CLI](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.4/docs/CLI.md) | [Security](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.4/docs/SECURITY-VALIDATION.md) | [Wiki](https://github.com/cormierconsulting/pbsgui/wiki)

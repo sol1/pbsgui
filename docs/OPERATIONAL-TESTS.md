@@ -31,7 +31,7 @@ The repository ignores `artifacts/`.
 | OFF-02 | Existing PBS protocol/index/blob/crypto tests pass; live tests stay ignored | Local data |
 | OFF-03 | Legacy engine regressions and new file/store workflows pass | Temporary files, in-memory credentials |
 | OFF-04 | Shared core, web authentication/config and CLI subprocess tests pass | Temporary fixtures |
-| OFF-05 | Browser adapter command coverage, streaming, failures and desktop fallback pass | Node VM fixtures |
+| OFF-05 | Browser transport, HTTP UUID creation, actual SQL/PBS/job forms and web settings | Node VM fixtures |
 | OFF-06 | CLI executable builds for actual subprocess checks | Debug binaries |
 | OFF-07 | Real engine handler, real HTTP host and actual CLI agree on persisted state | Test-only pipe, loopback, temporary stores |
 | OFF-08 | Production IPC listener can exchange messages using its normal ACL | Temporary named pipes/Unix sockets |
@@ -76,8 +76,9 @@ build by an in-memory backend. They verify:
 - A nonexistent job run returns failure without invoking VSS, SQL or PBS.
 - Saved PBS secrets stay server-side, survive an update with a blank/absent secret,
   and are removed with their connection.
-- Restarting the HTTP host revokes old sessions while CLI access continues, even
-  with the web host stopped.
+- Applying saved session settings through the managed web restart revokes old
+  sessions, keeps the host process alive and leaves CLI access available before
+  and after restart, even when the web host is subsequently stopped.
 
 PKG-01 validates the **native Windows executables from the ZIP**, including:
 

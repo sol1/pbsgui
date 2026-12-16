@@ -121,6 +121,22 @@ for the exact source revision and its informational observations.
 
 ## Reproduction and boundaries
 
+Web-host Settings use the existing administrator session and application-header
+checks. Only typed listener/TLS/session/URL fields can be changed; access-key
+hashes, engine socket paths and arbitrary server certificate paths are excluded
+from the API. Responses redact private keys and access-key hashes. Writes use a
+revision check and serialize web mutations. Certificate uploads require active
+host TLS, validate the pair before selecting protected files, and do not change
+TLS enforcement. Invalid uploads and rejected port changes retain the active
+interface; explicit listener restarts revoke sessions. Local configuration and
+recovery remain available through `pbsgui-config`.
+
+HTTP form IDs use `crypto.getRandomValues` when `crypto.randomUUID` is not
+available. The fallback generates UUID v4 identifiers without weak randomness.
+Regression tests exercise real form handlers, permission/body validation,
+stale writes, port changes/conflicts, certificate replacement, session revocation
+and native HTTP/HTTPS listener restarts.
+
 Maintenance adds opt-in Windows remoting setup using Windows authentication
 defaults and an app-owned removable firewall rule. Built-in WinRM firewall
 enablement is restored to its previous state after Windows setup. It never

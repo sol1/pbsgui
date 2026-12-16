@@ -97,4 +97,22 @@ test("desktop transport keeps native Tauri commands", () => {
   vm.runInNewContext(fs.readFileSync(require.resolve("../transport.js"), "utf8"), context);
   assert.equal(context.window.pbsgui.invoke, invoke);
   assert.equal(context.window.pbsgui.web, false);
+  assert.equal(context.window.pbsgui.webSettings, undefined);
+});
+
+test("web settings use authenticated fixed routes rather than engine command forwarding", async () => {
+  const api = await browser([new Response('{"revision":"one"}'), new Response('{"revision":"two"}'), new Response('{"restarting":true}')]);
+  assert.equal((await api.webSettings.get()).revision, "one");
+  const input = { revision: "one", listen: "0.0.0.0:8097", enforce_tls: false, session_minutes: 60 };
+  assert.equal((await api.webSettings.save(input)).revision, "two");
+  await api.webSettings.restart("two");
+  assert.deepEqual(api.calls.slice(1).map((call) => [call.url, call.options.method]), [["/api/settings", "GET"], ["/api/settings", "PUT"], ["/api/settings/restart", "POST"]]);
+  assert.deepEqual(JSON.parse(api.calls[2].options.body), input);
+  for (const call of api.calls.slice(1)) assert.equal(call.options.headers["X-PBSGui-Client"], "web");
+});
+
+test("expired settings saves are not replayed after a login prompt", async () => {
+  const api = await browser([new Response('{"error":"expired"}', { status: 401 })]);
+  await assert.rejects(api.webSettings.save({ revision: "one" }), /expired/);
+  assert.equal(api.calls.length, 2);
 });

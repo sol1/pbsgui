@@ -103,11 +103,17 @@ function Test-OperationalPackage([string]$ArchivePath) {
         Wait-OperationalWeb $web $client $config.public_url
         $url = $config.public_url
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '').Status -eq 401) 'Unauthenticated API access succeeded.'
+        Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/settings" '').Status -eq 401) 'Unauthenticated web settings access succeeded.'
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/health/ready" '').Status -eq 503) 'Missing engine was reported ready.'
         $headers = @{Origin=$url; 'X-PBSGui-Client'='web'}
         $login = Invoke-OperationalHttp $client POST "$url/api/session" (@{key=$key}|ConvertTo-Json -Compress) $headers
         Assert-Operational ($login.Status -eq 200 -and $login.Cookie.Contains('HttpOnly') -and $login.Cookie.Contains('SameSite=Strict')) 'Sign-in or cookie protection failed.'
         $cookie = $login.Cookie.Split(';')[0]; $headers.Cookie=$cookie
+        $settingsResponse=Invoke-OperationalHttp $client GET "$url/api/settings" '' $headers
+        Assert-Operational ($settingsResponse.Status -eq 200) 'Packaged host is missing authenticated web settings.'
+        $settings=$settingsResponse.Body | ConvertFrom-Json
+        Assert-Operational ($settings.can_restart -and $settings.active.listen -eq $config.listen -and -not $settings.active.enforce_tls) 'Packaged settings do not describe the active HTTP listener.'
+        Assert-Operational (-not $settingsResponse.Body.Contains($key) -and -not $settingsResponse.Body.Contains($config.access_key_hash)) 'Web settings exposed administrator credentials.'
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 200) 'Authenticated API access failed.'
         $badOrigin = @{Origin='https://untrusted.invalid';'X-PBSGui-Client'='web';Cookie=$cookie}
         Assert-Operational ((Invoke-OperationalHttp $client POST "$url/api/request" '{"request":"ping"}' $badOrigin).Status -eq 200) 'Default listener rejected an authenticated alternate origin.'
@@ -122,7 +128,7 @@ function Test-OperationalPackage([string]$ArchivePath) {
         Stop-OperationalWeb $web; $web=$null
         $web=Start-OperationalWeb $webExe $configFile; Wait-OperationalWeb $web $client $url
         Assert-Operational ((Invoke-OperationalHttp $client GET "$url/api/info" '' $headers).Status -eq 401) 'Web restart retained a previous session.'
-        'Native HTTP authentication, any-origin access, port diagnostics, client-header/schema rejection, logout and restart passed.'
+        'Native HTTP authentication, web settings/redaction, any-origin access, port diagnostics, client-header/schema rejection, logout and restart passed.'
     } finally { Stop-OperationalWeb $web; $client.Dispose() }
 
     # Trust only this generated fixture certificate in this client. No Windows
@@ -159,6 +165,8 @@ namespace PBSGui {
         $login=Invoke-OperationalHttp $client POST "$($config.public_url)/api/session" (@{key=$key}|ConvertTo-Json -Compress) $headers
         Assert-Operational ($login.Status -eq 200 -and $login.Version -eq '2.0' -and $login.Cookie.Contains('; Secure')) 'HTTPS / HTTP/2 sign-in or Secure cookie failed.'
         $headers.Cookie=$login.Cookie.Split(';')[0]
+        $tlsSettings=Invoke-OperationalHttp $client GET "$($config.public_url)/api/settings" '' $headers
+        Assert-Operational ($tlsSettings.Status -eq 200 -and ($tlsSettings.Body | ConvertFrom-Json).active.enforce_tls) 'Packaged settings did not report active HTTPS.'
         Assert-Operational ((Invoke-OperationalHttp $client GET "$($config.public_url)/api/info" '' $headers).Status -eq 200) 'HTTP/2 authenticated API request failed.'
         Invoke-OperationalTool $configExe @('--config',$configFile,'test','--json') | Out-Null
         'Native TLS, certificate pin, negotiated HTTP/2 and authenticated API access passed.'
