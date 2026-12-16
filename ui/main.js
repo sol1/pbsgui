@@ -4,6 +4,22 @@
 const { invoke, Channel } = window.pbsgui;
 const el = (id) => document.getElementById(id);
 
+// randomUUID is restricted to secure contexts; getRandomValues also works on
+// HTTP LAN origins, which the web host supports by default. Keep UUID v4 IDs
+// cryptographically random in both transports.
+function createId() {
+  const provider = globalThis.crypto;
+  if (typeof provider?.randomUUID === "function") return provider.randomUUID();
+  if (typeof provider?.getRandomValues !== "function") {
+    throw new Error("Secure random number generation is unavailable in this browser. Use a current browser.");
+  }
+  const bytes = provider.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 let editing = null; // job being edited, or null for a new job
 let currentSources = [];
 let browseJobId = null;
@@ -211,7 +227,7 @@ function isBrowsable(job) {
 }
 
 function showView(which) {
-  if (["jobs", "browse", "sql", "pbs", "notify"].includes(which) && location.hash !== `#${which}`) {
+  if (["jobs", "browse", "sql", "pbs", "notify", "settings"].includes(which) && location.hash !== `#${which}`) {
     history.pushState(null, "", `#${which}`);
   }
   el("jobs-view").classList.toggle("hidden", which !== "jobs");
@@ -220,11 +236,13 @@ function showView(which) {
   el("sql-view").classList.toggle("hidden", which !== "sql");
   el("pbs-view").classList.toggle("hidden", which !== "pbs");
   el("notify-view").classList.toggle("hidden", which !== "notify");
+  el("settings-view").classList.toggle("hidden", which !== "settings");
   el("tab-jobs").classList.toggle("active", which === "jobs" || which === "editor");
   el("tab-browse").classList.toggle("active", which === "browse");
   el("tab-sql").classList.toggle("active", which === "sql");
   el("tab-pbs").classList.toggle("active", which === "pbs");
   el("tab-notify").classList.toggle("active", which === "notify");
+  el("tab-settings").classList.toggle("active", which === "settings");
 }
 
 async function checkEngine() {
@@ -755,7 +773,7 @@ async function openEditor(job) {
   editing = job || null;
   // A stable id from the start so an encryption key can be stored under it
   // before the job is first saved.
-  wizJobId = job?.id || crypto.randomUUID();
+  wizJobId = job?.id || createId();
   el("editor-title").textContent = job ? "Edit job" : "New job";
   el("f-name").value = job?.name || "";
   await populateJobPickers(job);
@@ -1785,7 +1803,7 @@ function gatherSqlConnForm() {
     if (!secret && !sqlPasswordStored()) throw "Enter a password.";
   }
   const connection = {
-    id: editingSqlConn?.id || crypto.randomUUID(),
+    id: editingSqlConn?.id || createId(),
     name,
     server,
     port,
@@ -2003,7 +2021,7 @@ function editPbsServer(server) {
 async function savePbsServer(event) {
   event.preventDefault();
   const server = {
-    id: editingPbs || crypto.randomUUID(),
+    id: editingPbs || createId(),
     name: el("pbs-name").value.trim(),
     repository: el("pbs-repository").value.trim(),
     fingerprint: el("pbs-fingerprint").value.trim(),
@@ -2026,7 +2044,7 @@ async function savePbsServer(event) {
 // Validate the PBS server the form currently describes (typed secret, or stored).
 async function testPbsForm() {
   const server = {
-    id: editingPbs || crypto.randomUUID(),
+    id: editingPbs || createId(),
     name: el("pbs-name").value.trim() || "PBS",
     repository: el("pbs-repository").value.trim(),
     fingerprint: el("pbs-fingerprint").value.trim(),
@@ -2378,6 +2396,162 @@ async function discoverSql() {
   }
 }
 
+// Web-host settings are independent of the backup engine and desktop transport.
+let webSettingsSnapshot = null;
+let webSettingsBusy = false;
+let webSettingsRestarting = false;
+
+function settingsStatus(message, kind = "") {
+  el("settings-status").textContent = message;
+  el("settings-status").dataset.kind = kind;
+}
+
+function settingsControls() {
+  for (const id of ["settings-save", "settings-test", "settings-machine", "settings-reload", "settings-restart", "settings-cert-install", "settings-listen", "settings-tls", "settings-session", "settings-url", "settings-restrict"]) {
+    el(id).disabled = webSettingsBusy || webSettingsRestarting || (!webSettingsSnapshot && id !== "settings-reload");
+  }
+  const upload = webSettingsSnapshot?.active.enforce_tls && location.protocol === "https:";
+  for (const id of ["settings-cert-file", "settings-key-file", "settings-cert-install"]) {
+    el(id).disabled = webSettingsBusy || webSettingsRestarting || !upload;
+  }
+  el("settings-restart").disabled ||= !webSettingsSnapshot?.can_restart || webSettingsSnapshot?.restart_in_progress;
+}
+
+function renderWebSettings(view) {
+  webSettingsSnapshot = view;
+  el("settings-reconnect").classList.add("hidden");
+  const saved = view.saved;
+  el("settings-listen").value = saved.listen;
+  el("settings-tls").checked = saved.enforce_tls;
+  el("settings-session").value = saved.session_minutes;
+  el("settings-url").value = saved.public_url;
+  el("settings-restrict").checked = saved.restrict_public_url;
+  el("settings-active").textContent = `Running listener: ${view.active.listen}, ${view.active.enforce_tls ? "HTTPS" : "HTTP"}, sessions ${view.active.session_minutes} minutes.`;
+  const mode = view.certificate.mode === "machine" ? "Automatic machine certificate" : "Installed certificate";
+  const certificateNote = view.certificate.mode === "machine" ? "The automatic identity is generated when TLS starts." : "Fingerprint unavailable. Install a replacement or check the selected pair locally with pbsgui-config.";
+  el("settings-cert-summary").textContent = `${mode}\n${view.certificate.fingerprint_sha256 ? `SHA-256: ${view.certificate.fingerprint_sha256}` : certificateNote}`;
+  el("settings-cert-help").textContent = view.active.enforce_tls && location.protocol === "https:"
+    ? "Choose a matching PEM certificate and private key (up to 256 KiB each). Installing them leaves TLS enforcement unchanged."
+    : "Enable TLS, save and restart with the automatic machine certificate before uploading a replacement. Alternatively, install the pair locally with pbsgui-config.";
+  el("settings-pending").textContent = view.restart_required
+    ? "Saved settings differ from the running interface. Restart to apply them and revoke existing browser sessions."
+    : "Saved settings match the running interface. Restarting also revokes existing browser sessions.";
+  if (!view.can_restart) el("settings-pending").textContent += " This embedded host must be restarted locally.";
+  if (view.last_restart_error) settingsStatus(view.last_restart_error, "error");
+  settingsControls();
+}
+
+async function settingsWork(action) {
+  if (webSettingsBusy || webSettingsRestarting) return;
+  webSettingsBusy = true;
+  settingsControls();
+  try { await action(); }
+  catch (error) { settingsStatus(String(error.message || error), "error"); }
+  finally { webSettingsBusy = false; settingsControls(); }
+}
+
+async function loadWebSettings() {
+  await settingsWork(async () => {
+    settingsStatus("Loading settings...");
+    renderWebSettings(await window.pbsgui.webSettings.get());
+    if (!webSettingsSnapshot.last_restart_error) settingsStatus("Settings loaded.");
+  });
+}
+
+async function saveWebSettings(event) {
+  event.preventDefault();
+  if (!webSettingsSnapshot) return;
+  await settingsWork(async () => {
+    const session = Number(el("settings-session").value);
+    if (!Number.isInteger(session) || session < 1 || session > 1440) throw new Error("Session timeout must be 1–1440 minutes.");
+    const view = await window.pbsgui.webSettings.save({
+      revision: webSettingsSnapshot.revision,
+      listen: el("settings-listen").value.trim(),
+      enforce_tls: el("settings-tls").checked,
+      session_minutes: session,
+      public_url: el("settings-url").value.trim(),
+      restrict_public_url: el("settings-restrict").checked,
+    });
+    renderWebSettings(view);
+    settingsStatus("Settings saved. Restart the web interface to apply them.", "ok");
+  });
+}
+
+async function installWebCertificate(event) {
+  event.preventDefault();
+  if (!webSettingsSnapshot) return;
+  await settingsWork(async () => {
+    try {
+      if (!webSettingsSnapshot.active.enforce_tls || location.protocol !== "https:") throw new Error("Certificate uploads require the active HTTPS interface.");
+      const certificate = el("settings-cert-file").files[0];
+      const key = el("settings-key-file").files[0];
+      if (!certificate || !key) throw new Error("Choose both a certificate and a private-key PEM file.");
+      if (certificate.size > 256 * 1024 || key.size > 256 * 1024) throw new Error("Each PEM file must be at most 256 KiB.");
+      const view = await window.pbsgui.webSettings.installCertificate({
+        revision: webSettingsSnapshot.revision,
+        certificate_pem: await certificate.text(), private_key_pem: await key.text(),
+      });
+      renderWebSettings(view);
+      settingsStatus("Certificate installed. TLS enforcement is unchanged. Restart to use it.", "ok");
+    } finally {
+      el("settings-cert-file").value = "";
+      el("settings-key-file").value = "";
+    }
+  });
+}
+
+async function selectMachineCertificate() {
+  if (!webSettingsSnapshot) return;
+  await settingsWork(async () => {
+    renderWebSettings(await window.pbsgui.webSettings.useMachineCertificate(webSettingsSnapshot.revision));
+    settingsStatus("Automatic machine certificate selected. TLS enforcement is unchanged. Restart to apply.", "ok");
+  });
+}
+
+function settingsUrl(options, current = location.href) {
+  if (options.restrict_public_url) return options.public_url;
+  const next = new URL(current);
+  const listener = new URL(`http://${options.listen}`);
+  next.protocol = options.enforce_tls ? "https:" : "http:";
+  if (!["0.0.0.0", "[::]"].includes(listener.hostname)) next.hostname = listener.hostname;
+  next.port = options.listen.match(/:(\d+)$/)[1];
+  next.pathname = "/";
+  next.search = "";
+  next.hash = "#settings";
+  return next.href;
+}
+
+async function restartWebSettings() {
+  if (!webSettingsSnapshot) return;
+  const plaintext = webSettingsSnapshot.active.enforce_tls && !webSettingsSnapshot.saved.enforce_tls;
+  if (!confirm(`Restart the web interface and end all browser sessions?${plaintext ? " The saved configuration uses unencrypted HTTP." : ""}`)) return;
+  await settingsWork(async () => {
+    const next = settingsUrl(webSettingsSnapshot.saved);
+    await window.pbsgui.webSettings.restart(webSettingsSnapshot.revision);
+    webSettingsRestarting = true;
+    el("settings-next-url").href = next;
+    el("settings-next-url").textContent = next;
+    el("settings-next-url").onclick = (event) => {
+      event.preventDefault();
+      const current = new URL(location.href);
+      const destination = new URL(next);
+      if (destination.origin === current.origin && destination.pathname === current.pathname && destination.search === current.search) location.reload();
+      else location.assign(destination.href);
+    };
+    el("settings-reconnect").classList.remove("hidden");
+    settingsStatus("Restart accepted. Open the interface at the address below and sign in again. A self-signed machine certificate may require browser trust.", "ok");
+  });
+}
+
+async function testWebSettings() {
+  await settingsWork(async () => {
+    const report = await window.pbsgui.webSettings.test();
+    el("settings-checks").innerHTML = report.checks.map((check) => renderCheck({ name: check.name, status: check.passed ? "ok" : "fail", detail: check.detail, hint: null })).join("")
+      + report.warnings.map((warning) => `<p class="muted">${escapeHtml(warning)}</p>`).join("");
+    settingsStatus("Active listener tests completed. Local checks cannot prove inbound firewall or routing access.");
+  });
+}
+
 window.addEventListener("DOMContentLoaded", async () => {
   const display = el("display-mode");
   const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -2418,6 +2592,16 @@ window.addEventListener("DOMContentLoaded", async () => {
     loadNotifications();
     loadMetrics();
   };
+  if (window.pbsgui.webSettings) {
+    el("tab-settings").classList.remove("hidden");
+    el("tab-settings").onclick = () => { showView("settings"); loadWebSettings(); };
+    el("settings-reload").onclick = loadWebSettings;
+    el("settings-form").onsubmit = saveWebSettings;
+    el("settings-cert-form").onsubmit = installWebCertificate;
+    el("settings-machine").onclick = selectMachineCertificate;
+    el("settings-restart").onclick = restartWebSettings;
+    el("settings-test").onclick = testWebSettings;
+  }
   el("discover-sql").onclick = discoverSql;
   el("add-sql-conn").onclick = () => openSqlConnForm(null, null);
   el("sqlc-form").onsubmit = submitSqlConnForm;
@@ -2490,7 +2674,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     else showView("jobs");
   };
   window.addEventListener("popstate", restoreView);
-  window.addEventListener("pbsgui-signed-in", () => { checkEngine(); loadJobs(); restoreView(); });
+  window.addEventListener("pbsgui-signed-in", () => { webSettingsRestarting = false; checkEngine(); loadJobs(); restoreView(); });
   restoreView();
   // Keep the jobs list aware of runs in progress, including ones the scheduler
   // started in the background, so opening the app shows a backup still running.

@@ -48,7 +48,8 @@ switch ($Profile) {
         Invoke-OperationalCheck 'OFF-04' 'Core, web and CLI regression suites' { Invoke-OperationalTool $cargo @('test','--locked','-p','pbsgui-core','-p','pbsgui-web','-p','pbsgui-cli') | Out-Null }
         Invoke-OperationalCheck 'OFF-05' 'Browser adapter regression suite' {
             $node = (Get-Command node -ErrorAction Stop).Source
-            Invoke-OperationalTool $node @('--test','ui/tests/transport.test.cjs') | Out-Null
+            $browserTests=@(Get-ChildItem -LiteralPath (Join-Path $script:OperationalRepo 'ui/tests') -Filter '*.test.cjs' | ForEach-Object FullName)
+            Invoke-OperationalTool $node (@('--test')+$browserTests) | Out-Null
         }
         Invoke-OperationalCheck 'OFF-06' 'Build CLI used by interoperability checks' { Invoke-OperationalTool $cargo @('build','--locked','-p','pbsgui-cli') | Out-Null }
         Invoke-OperationalCheck 'OFF-07' 'Real engine, HTTP host and CLI interoperability' {

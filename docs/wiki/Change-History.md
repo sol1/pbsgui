@@ -3,6 +3,11 @@
 These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
 This page describes implementation and test evidence, not a production deployment.
 
+Core 4 adds standalone web-host Settings for listener/TLS/session/URL changes,
+separate certificate management, explicit listener restart and diagnostics. It
+also fixes SQL/PBS/job forms on HTTP origins that do not expose randomUUID.
+See [browser settings]({{wiki}}/Windows-Server-Core#browser-settings).
+
 The installer maintenance update adds local inventory, uninstall/full wipe and
 optional WinRM setup/checks. Uninstall removes application firewall exposure,
 including documented manual rules. Full wipe handles app state and SYSTEM/current

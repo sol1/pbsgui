@@ -30,16 +30,28 @@ struct Auth {
 }
 
 #[derive(Clone)]
-struct App {
-    config: Config,
+pub(crate) struct App {
+    pub(crate) config: Config,
+    pub(crate) settings: Option<crate::settings::Context>,
     auth: Arc<Mutex<Auth>>,
     // Limit privileged concurrent calls and keep long runs off the HTTP worker.
     calls: Arc<Semaphore>,
 }
 
 pub fn router(config: Config) -> Router {
+    configured_router(config, None)
+}
+
+/// Configuration-backed router for embedding/tests, without a restart driver.
+pub fn router_with_settings(config: Config, path: std::path::PathBuf) -> Router {
+    let settings = crate::settings::Context::new(path, config.clone());
+    configured_router(config, Some(settings))
+}
+
+fn configured_router(config: Config, settings: Option<crate::settings::Context>) -> Router {
     let app = App {
         config,
+        settings,
         auth: Arc::new(Mutex::new(Auth {
             sessions: HashMap::new(),
             attempts: 0,
@@ -86,6 +98,20 @@ pub fn router(config: Config) -> Router {
         )
         .route("/api/session", post(login).delete(logout).get(session))
         .route("/api/info", get(info))
+        .route(
+            "/api/settings",
+            get(crate::settings::get).put(crate::settings::save),
+        )
+        .route(
+            "/api/settings/certificate",
+            post(crate::settings::install_certificate),
+        )
+        .route(
+            "/api/settings/certificate/machine",
+            post(crate::settings::machine_certificate),
+        )
+        .route("/api/settings/restart", post(crate::settings::restart))
+        .route("/api/settings/test", post(crate::settings::test))
         .route("/api/request", post(engine_request))
         .route(
             "/health/live",
@@ -160,6 +186,8 @@ async fn protect(State(app): State<App>, request: Request, next: Next) -> Respon
             StatusCode::UNAUTHORIZED,
             "sign in to manage this backup server",
         )
+    } else if path == "/api/settings/certificate" && !safe && !app.config.enforce_tls {
+        error(StatusCode::FORBIDDEN, "Certificate uploads require HTTPS. Enable TLS with the automatic machine certificate and restart first, or install the pair locally using pbsgui-config.")
     } else {
         next.run(request).await
     };
@@ -317,6 +345,134 @@ fn reply_line(reply: &Reply) -> Bytes {
     let mut bytes = serde_json::to_vec(reply).expect("serializable IPC reply");
     bytes.push(b'\n');
     bytes.into()
+}
+
+pub(crate) async fn runtime_tls(
+    config: &Config,
+) -> anyhow::Result<Option<axum_server::tls_rustls::RustlsConfig>> {
+    match (config.enforce_tls, &config.certificate, &config.private_key) {
+        (true, Some(cert), Some(key)) => Ok(Some(
+            axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?,
+        )),
+        (true, _, _) => anyhow::bail!("TLS identity was not prepared before starting the listener"),
+        _ => Ok(None),
+    }
+}
+
+async fn run_listener(
+    listener: std::net::TcpListener,
+    tls: Option<axum_server::tls_rustls::RustlsConfig>,
+    handle: axum_server::Handle<std::net::SocketAddr>,
+    app: Router,
+) -> anyhow::Result<()> {
+    listener.set_nonblocking(true)?;
+    match tls {
+        Some(tls) => {
+            axum_server::from_tcp_rustls(listener, tls)?
+                .handle(handle)
+                .serve(app.into_make_service())
+                .await?
+        }
+        None => {
+            axum_server::from_tcp(listener)?
+                .handle(handle)
+                .serve(app.into_make_service())
+                .await?
+        }
+    }
+    Ok(())
+}
+
+/// Run a configuration-backed host. Restart only the listener, keeping the
+/// Windows service/process alive; replacing its router also revokes sessions.
+pub async fn serve_config(path: std::path::PathBuf) -> anyhow::Result<()> {
+    serve_config_with_ready(path, None).await
+}
+
+pub(crate) async fn serve_config_with_ready(
+    path: std::path::PathBuf,
+    mut ready: Option<tokio::sync::oneshot::Sender<()>>,
+) -> anyhow::Result<()> {
+    let path = path.canonicalize()?;
+    let mut active = Config::load(&path)?;
+    anyhow::ensure!(
+        active.enabled,
+        "web interface is disabled; enable it with pbsgui-config"
+    );
+    let mut runtime = active.clone();
+    crate::tls::prepare(&mut runtime, &path).await?;
+    let mut tls = runtime_tls(&runtime).await?;
+    let mut listener = Some(std::net::TcpListener::bind(active.listen)?);
+    let (sender, mut receiver) = mpsc::channel::<crate::settings::Restart>(1);
+    let gate = Arc::new(tokio::sync::Mutex::new(()));
+    let status = Arc::new(Mutex::new(crate::settings::RestartStatus::default()));
+    let console = ready.is_none();
+    let stop = async move {
+        if console {
+            if tokio::signal::ctrl_c().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::pin!(stop);
+    loop {
+        let mut context = crate::settings::Context::new(path.clone(), active.clone());
+        context.gate = gate.clone();
+        context.status = status.clone();
+        context.restart = Some(sender.clone());
+        let app = configured_router(runtime.clone(), Some(context));
+        let next = {
+            let handle = axum_server::Handle::new();
+            let server = run_listener(
+                listener.as_ref().unwrap().try_clone()?,
+                tls.clone(),
+                handle.clone(),
+                app,
+            );
+            tokio::pin!(server);
+            tracing::info!(listen = %active.listen, enforce_tls = active.enforce_tls, "web interface listening");
+            if let Some(ready) = ready.take() {
+                let _ = ready.send(());
+            }
+            let next = tokio::select! {
+                result = &mut server => return result,
+                _ = &mut stop => { handle.graceful_shutdown(Some(Duration::from_secs(5))); return server.await; },
+                next = receiver.recv() => next.expect("host retains restart sender"),
+            };
+            // Complete the accepted restart response before replacing the router.
+            handle.graceful_shutdown(Some(Duration::from_secs(5)));
+            server.await?;
+            next
+        };
+        if next.saved.listen != active.listen {
+            let replacement = match next.listener {
+                Some(listener) => Ok(listener),
+                None => {
+                    drop(listener.take());
+                    std::net::TcpListener::bind(next.saved.listen)
+                }
+            };
+            match replacement {
+                Ok(replacement) => listener = Some(replacement),
+                Err(error) => {
+                    listener = Some(std::net::TcpListener::bind(active.listen)?);
+                    let mut state = status.lock().unwrap();
+                    state.pending = false;
+                    state.error = Some("Could not open the saved listener. The previous listener has been restored; saved settings are still pending.".into());
+                    tracing::warn!(%error, "web listener restart failed; restored previous listener");
+                    continue;
+                }
+            }
+        }
+        active = next.saved;
+        runtime = next.runtime;
+        tls = next.tls;
+        let mut state = status.lock().unwrap();
+        state.pending = false;
+        state.error = None;
+    }
 }
 
 pub async fn serve(config: Config) -> anyhow::Result<()> {

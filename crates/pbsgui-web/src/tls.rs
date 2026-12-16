@@ -109,14 +109,24 @@ pub async fn install(
 ) -> anyhow::Result<()> {
     let cert = std::fs::read(certificate).context("read certificate PEM")?;
     let key = std::fs::read(private_key).context("read private-key PEM")?;
-    validate_pair(&cert, &key).await?;
+    install_pem(config, path, &cert, &key).await
+}
+
+/// Install an uploaded pair without accepting client-supplied server file paths.
+pub async fn install_pem(
+    config: &mut Config,
+    path: &Path,
+    cert: &[u8],
+    key: &[u8],
+) -> anyhow::Result<()> {
+    validate_pair(cert, key).await?;
     let dir = directory(path)?;
     let id = random_key();
     let cert_path = dir.join(format!("installed-{id}-cert.pem"));
     let key_path = dir.join(format!("installed-{id}-key.pem"));
-    write_private(&key_path, &key)?;
+    write_private(&key_path, key)?;
     let result = (|| {
-        write_private(&cert_path, &cert)?;
+        write_private(&cert_path, cert)?;
         let mut next = config.clone();
         next.certificate = Some(cert_path.canonicalize()?);
         next.private_key = Some(key_path.canonicalize()?);

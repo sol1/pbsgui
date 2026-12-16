@@ -37,6 +37,17 @@ main.content { flex: 1; overflow: auto; width: 100%; max-width: 1600px; margin-i
 .display-mode select { width: auto; margin: 0; }
 #web-login { z-index: 1000; }
 #web-login-error, #server-path-error { color: var(--fail); }
+.settings-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.settings-panel { min-width: 0; padding: 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.settings-panel h2 { margin-top: 0; }
+.settings-panel input[type="file"] { display: block; max-width: 100%; margin-top: 8px; }
+.settings-apply { margin-top: 20px; }
+.settings-status { white-space: pre-wrap; overflow-wrap: anywhere; }
+.settings-status[data-kind="error"] { color: var(--fail); }
+.settings-status[data-kind="ok"] { color: var(--ok); }
+#settings-cert-summary { overflow-wrap: anywhere; white-space: pre-wrap; }
+#settings-next-url { color: var(--accent); overflow-wrap: anywhere; }
+@media (max-width: 860px) { .settings-layout { grid-template-columns: minmax(0, 1fr); } }
 .modal-overlay .modal { max-height: 90dvh; overflow: auto; }
 @media (max-width: 860px) {
   .topbar .tabs { order: 2; width: 100%; }

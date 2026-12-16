@@ -5,9 +5,10 @@ This fork adds a standalone web interface, a complete terminal interface and
 repeatable operational validation for headless Windows Server Core use.
 
 **These changes are on [{{branch}}]({{repo}}/tree/{{branch}})** and the fork's
-`main` branch. [Cormier Core 3]({{repo}}/releases/tag/v0.4.0-cormier-core.3)
-includes the engine firewall helper, local uninstall/full wipe and optional WinRM
-setup. Use a published release package, or a successful workflow artifact that
+`main` branch. [Cormier Core 4]({{repo}}/releases/tag/v0.4.0-cormier-core.4)
+adds browser Settings for the listener, TLS, sessions and certificates, and fixes
+SQL/PBS/job creation over HTTP. Core 3's firewall helper, uninstall/full wipe and
+optional WinRM setup remain available. Use a release package or workflow artifact that
 matches the source revision you intend to test.
 
 | Guide | Contents |

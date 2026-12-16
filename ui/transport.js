@@ -187,9 +187,23 @@
     });
   }
 
-  window.pbsgui = { invoke, Channel, ready, web: true };
+  async function settingsRequest(path, method = "GET", value) {
+    await ready;
+    if (loginPending) await loginPending;
+    const response = await api(path, { method, ...(value === undefined ? {} : { body: JSON.stringify(value) }) });
+    return response.json();
+  }
+  const webSettings = {
+    get: () => settingsRequest("/api/settings"),
+    save: (value) => settingsRequest("/api/settings", "PUT", value),
+    installCertificate: (value) => settingsRequest("/api/settings/certificate", "POST", value),
+    useMachineCertificate: (revision) => settingsRequest("/api/settings/certificate/machine", "POST", { revision }),
+    restart: (revision) => settingsRequest("/api/settings/restart", "POST", { revision }),
+    test: () => settingsRequest("/api/settings/test", "POST", {}),
+  };
+  window.pbsgui = { invoke, Channel, ready, web: true, webSettings };
   // Exposed only in the Node test VM, never on a real browser window.
-  if (typeof module !== "undefined") module.exports = { requestFor, resultFor, invoke };
+  if (typeof module !== "undefined") module.exports = { requestFor, resultFor, invoke, webSettings };
   window.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("web-signout").classList.remove("hidden");
     document.getElementById("web-signout").onclick = async () => {

@@ -175,12 +175,10 @@ fn run() -> anyhow::Result<()> {
     let result = (|| -> anyhow::Result<()> {
         report(ServiceState::StartPending, 0)?;
         pbsgui_core::config::ensure_dirs()?;
-        let mut config = Config::load(&config::default_path())?;
         let runtime = tokio::runtime::Runtime::new()?;
         runtime.block_on(async {
-            crate::tls::prepare(&mut config, &config::default_path()).await?;
             let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-            let server = crate::server::serve_with_ready(config, Some(ready_tx));
+            let server = crate::server::serve_config_with_ready(config::default_path(), Some(ready_tx));
             tokio::pin!(server);
             tokio::select! {
                 result = &mut server => return result,
