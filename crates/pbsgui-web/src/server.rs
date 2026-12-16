@@ -118,6 +118,15 @@ fn configured_router(config: Config, settings: Option<crate::settings::Context>)
             }),
         )
         .route("/api/session", post(login).delete(logout).get(session))
+        .route(
+            "/services.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../../ui/services.js"),
+                )
+            }),
+        )
         .route("/api/info", get(info))
         .route(
             "/api/settings",
@@ -442,11 +451,12 @@ async fn engine_request(
         && matches!(
             &request,
             EngineRequest::SqlProvisionPreview { .. }
+                | EngineRequest::EnrollBackupService { .. }
                 | EngineRequest::SqlProvisionApply { .. }
                 | EngineRequest::RestoreSql { .. }
         )
     {
-        return error(StatusCode::FORBIDDEN,"Temporary SQL provisioning/restore credentials require HTTPS. Enable TLS using the automatic machine certificate, or use local desktop/CLI setup.");
+        return error(StatusCode::FORBIDDEN,"Service enrollment and temporary SQL provisioning/restore credentials require HTTPS. Enable TLS using the automatic machine certificate, or use local desktop/CLI setup.");
     }
     let Some(token) = engine_token(&app, &headers) else {
         return error(StatusCode::UNAUTHORIZED, "Sign in");
@@ -514,11 +524,13 @@ async fn run_listener(
     tls: Option<axum_server::tls_rustls::RustlsConfig>,
     handle: axum_server::Handle<std::net::SocketAddr>,
     app: Router,
+    redirect_origin: Option<String>,
 ) -> anyhow::Result<()> {
     listener.set_nonblocking(true)?;
     match tls {
         Some(tls) => {
             axum_server::from_tcp_rustls(listener, tls)?
+                .map(|tls| crate::redirect::RedirectAcceptor::new(tls, redirect_origin))
                 .handle(handle)
                 .serve(app.into_make_service())
                 .await?
@@ -580,6 +592,9 @@ pub(crate) async fn serve_config_with_ready(
                 tls.clone(),
                 handle.clone(),
                 app,
+                active
+                    .restrict_public_url
+                    .then(|| active.public_url.clone()),
             );
             tokio::pin!(server);
             tracing::info!(listen = %active.listen, enforce_tls = active.enforce_tls, "web interface listening");
@@ -666,6 +681,14 @@ pub(crate) async fn serve_with_ready(
     match tls {
         Some(tls) => {
             axum_server::from_tcp_rustls(listener, tls)?
+                .map(|tls| {
+                    crate::redirect::RedirectAcceptor::new(
+                        tls,
+                        config
+                            .restrict_public_url
+                            .then(|| config.public_url.clone()),
+                    )
+                })
                 .handle(handle)
                 .serve(app)
                 .await?;

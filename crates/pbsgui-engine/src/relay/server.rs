@@ -45,6 +45,7 @@ pub struct AgentStatus {
     pub name: String,
     pub host: String,
     pub version: String,
+    pub managed: bool,
 }
 
 /// A connected agent's server-side handle.
@@ -52,6 +53,8 @@ struct AgentConn {
     host: String,
     version: String,
     control: mpsc::Sender<ControlMsg>,
+    managed: bool,
+    cancel: CancellationToken,
 }
 
 /// A commanded session waiting for its data connection (or for the agent to
@@ -63,7 +66,7 @@ struct SessionSlot {
 
 struct Shared {
     /// Configured agents: name -> expected token.
-    tokens: HashMap<String, String>,
+    tokens: Mutex<HashMap<String, String>>,
     /// Currently connected agents.
     agents: Mutex<HashMap<String, AgentConn>>,
     /// Sessions whose data connection has not arrived yet.
@@ -152,7 +155,7 @@ impl RelayServer {
     pub fn new(agents: Vec<AgentAuth>) -> Self {
         Self {
             shared: Arc::new(Shared {
-                tokens: agents.into_iter().map(|a| (a.name, a.token)).collect(),
+                tokens: Mutex::new(agents.into_iter().map(|a| (a.name, a.token)).collect()),
                 agents: Mutex::new(HashMap::new()),
                 sessions: Mutex::new(HashMap::new()),
             }),
@@ -170,8 +173,90 @@ impl RelayServer {
                 name: name.clone(),
                 host: a.host.clone(),
                 version: a.version.clone(),
+                managed: a.managed,
             })
             .collect()
+    }
+
+    pub fn add_credential(&self, name: String, token: String) -> anyhow::Result<()> {
+        let mut tokens = self.shared.tokens.lock().unwrap();
+        anyhow::ensure!(
+            !tokens.keys().any(|n| n.eq_ignore_ascii_case(&name)),
+            "Service is already enrolled"
+        );
+        tokens.insert(name, token);
+        Ok(())
+    }
+    pub fn has_credential(&self, name: &str) -> bool {
+        self.shared
+            .tokens
+            .lock()
+            .unwrap()
+            .keys()
+            .any(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    pub fn remove_credential(&self, name: &str) -> anyhow::Result<()> {
+        let mut tokens = self.shared.tokens.lock().unwrap();
+        if let Some(token) = tokens.get(name) {
+            anyhow::ensure!(
+                !self
+                    .shared
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .any(|s| &s.expected_token == token),
+                "Wait for active service transfers before unlinking"
+            );
+        }
+        tokens.remove(name);
+        if let Some(agent) = self.shared.agents.lock().unwrap().remove(name) {
+            agent.cancel.cancel();
+        }
+        Ok(())
+    }
+
+    pub async fn manage(
+        &self,
+        agent: &str,
+        action: super::proto::ManagedAction,
+    ) -> anyhow::Result<serde_json::Value> {
+        anyhow::ensure!(
+            self.shared
+                .agents
+                .lock()
+                .unwrap()
+                .get(agent)
+                .is_some_and(|a| a.managed),
+            "Service is offline or needs the service-only package for remote configuration"
+        );
+        let mut stream = self
+            .open_session(agent, |session_id| ControlMsg::Manage {
+                session_id,
+                action,
+            })
+            .await?;
+        tokio::time::timeout(Duration::from_secs(40), async {
+            let view = match read_frame(&mut stream).await? {
+                Some(Frame::Control(ControlMsg::ManagedInfo { view })) => view,
+                Some(Frame::Control(ControlMsg::End { error, .. })) => anyhow::bail!(
+                    "{}",
+                    error.unwrap_or_else(|| "Service configuration failed".into())
+                ),
+                _ => anyhow::bail!("Invalid service configuration response"),
+            };
+            anyhow::ensure!(
+                matches!(
+                    read_frame(&mut stream).await?,
+                    Some(Frame::Control(ControlMsg::End { ok: true, .. }))
+                ),
+                "Incomplete service configuration response"
+            );
+            Ok(view)
+        })
+        .await
+        .context("Service configuration timed out")?
     }
 
     /// Accept relay connections until `shutdown` trips.
@@ -285,6 +370,8 @@ impl RelayServer {
         let expected_token = self
             .shared
             .tokens
+            .lock()
+            .unwrap()
             .get(agent)
             .cloned()
             .with_context(|| format!("relay agent '{agent}' is not configured"))?;
@@ -457,7 +544,13 @@ async fn handle_conn(shared: Arc<Shared>, stream: TlsStream) -> anyhow::Result<(
             token,
             version,
             proto,
-        }) => serve_control(shared, stream, agent_name, host, token, version, proto).await,
+            managed,
+        }) => {
+            serve_control(
+                shared, stream, agent_name, host, token, version, proto, managed,
+            )
+            .await
+        }
         Frame::Control(ControlMsg::Hello { session_id, token }) => {
             let slot = shared.sessions.lock().unwrap().remove(&session_id);
             match slot {
@@ -484,6 +577,7 @@ async fn serve_control(
     token: String,
     version: String,
     proto: u32,
+    managed: bool,
 ) -> anyhow::Result<()> {
     let (mut rd, mut wr) = tokio::io::split(stream);
 
@@ -493,7 +587,7 @@ async fn serve_control(
              (update the older side)"
         ))
     } else {
-        match shared.tokens.get(&agent_name) {
+        match shared.tokens.lock().unwrap().get(&agent_name) {
             Some(expected) if *expected == token => None,
             Some(_) => Some("bad token".to_string()),
             None => Some(format!(
@@ -525,14 +619,24 @@ async fn serve_control(
     // channel to this connection's writer task.
     let (ctl_tx, mut ctl_rx) = mpsc::channel::<ControlMsg>(16);
     let this_conn = ctl_tx.clone();
-    shared.agents.lock().unwrap().insert(
-        agent_name.clone(),
-        AgentConn {
-            host,
-            version,
-            control: ctl_tx,
-        },
-    );
+    let cancel = CancellationToken::new();
+    {
+        let tokens = shared.tokens.lock().unwrap();
+        anyhow::ensure!(
+            tokens.get(&agent_name) == Some(&token),
+            "Service enrollment was revoked during registration"
+        );
+        shared.agents.lock().unwrap().insert(
+            agent_name.clone(),
+            AgentConn {
+                host,
+                version,
+                control: ctl_tx,
+                managed,
+                cancel: cancel.clone(),
+            },
+        );
+    }
     tracing::info!("relay agent '{agent_name}' connected");
 
     let writer = tokio::spawn(async move {
@@ -543,7 +647,8 @@ async fn serve_control(
         }
     });
 
-    let result = read_control_loop(&shared, &mut rd).await;
+    let result =
+        tokio::select! {r=read_control_loop(&shared, &mut rd)=>r, _=cancel.cancelled()=>Ok(())};
 
     // Only deregister if the registry still points at this connection (a
     // reconnect may already have replaced the entry with a fresh one).
@@ -712,6 +817,33 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unlink_revokes_connected_service_without_affecting_other_credentials() {
+        let (server, shutdown) = start_pair(
+            vec![AgentAuth {
+                name: "a1".into(),
+                token: "tok".into(),
+            }],
+            "tok",
+            Arc::new(FakeDevice::backup(1)),
+        )
+        .await;
+        assert!(wait_for_agent(&server).await);
+        assert!(server
+            .add_credential("A1".into(), "replacement".into())
+            .is_err());
+        server
+            .add_credential("other".into(), "other-token".into())
+            .unwrap();
+        server.remove_credential("a1").unwrap();
+        assert!(!server.has_credential("a1"));
+        assert!(server.has_credential("OTHER"));
+        assert!(server.agents().is_empty());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(server.agents().is_empty(), "revoked service reconnected");
+        shutdown.cancel();
     }
 
     #[tokio::test(flavor = "multi_thread")]

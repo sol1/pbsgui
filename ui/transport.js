@@ -11,6 +11,7 @@
     "list_snapshots", "list_files", "restore", "discover_sql", "probe_sql", "check_sql", "preview_sql_certificate",
     "list_sql_snapshots", "get_sql_restore_window", "restore_sql", "restore_sql_to_file",
     "list_sql_connections", "save_sql_connection", "delete_sql_connection", "list_relay_agents",
+    "get_backup_service_setup", "enroll_backup_service", "remove_backup_service", "get_backup_service_config", "configure_backup_service",
     "list_pbs_servers", "save_pbs_server", "delete_pbs_server", "test_pbs_server", "preview_pbs_certificate", "browse_pbs", "parse_pbs_repository",
     "generate_encryption_key", "import_encryption_key", "get_encryption_key", "clear_encryption_key",
     "get_notifications", "save_notifications", "get_metrics", "save_metrics", "test_notification",
@@ -131,6 +132,7 @@
       case "sql_provision_preview": return reply.view;
       case "sql_provisioned": return reply;
       case "sql_pending": return reply.operations;
+      case "backup_service_management": return reply.view;
       case "pbs_certificate_preview": return reply.certificate;
       case "pbs_browse": case "pbs_repository_parts": {
         const {reply: _tag, ...view} = reply;

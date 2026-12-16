@@ -19,7 +19,7 @@ function Test-PBSGuiWebView {
     return $false
 }
 function Get-PBSGuiInstallPlan {
-    param([string]$PayloadDirectory,[string]$InstallDirectory,[ValidateSet('Desktop','Web','Cli','All')][string]$Components)
+    param([string]$PayloadDirectory,[string]$InstallDirectory,[ValidateSet('Service','Desktop','Web','Cli','All')][string]$Components)
     if (-not $Components) { throw 'A component selection is required.' }
     if (-not [IO.Path]::IsPathRooted($InstallDirectory)) { throw 'Installation directory must be an absolute path.' }
     $selected=if ($Components -eq 'All') { @('Desktop','Web','Cli') } else { @($Components) }
@@ -30,7 +30,7 @@ function Get-PBSGuiInstallPlan {
     foreach ($file in $files) {
         if (-not (Test-Path -LiteralPath (Join-Path $PayloadDirectory $file) -PathType Leaf)) { throw "Package is missing $file. Desktop/All require the unified Windows package; headless ZIPs support Web or Cli." }
     }
-    foreach ($guide in @('LICENSE','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','New-PBSGuiSqlCredentialScript.ps1')) {
+    foreach ($guide in @('LICENSE','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','SERVICE.md','New-PBSGuiSqlCredentialScript.ps1')) {
         if (Test-Path -LiteralPath (Join-Path $PayloadDirectory $guide)) { $files+=$guide }
     }
     foreach ($name in @('metadata-state.sql','metadata-backup.sql','metadata-topology.sql')) {
@@ -139,8 +139,15 @@ function Assert-PBSGuiDesktopClosed {
     }
 }
 function Install-PBSGuiComponents {
-    param($Plan,[switch]$NonInteractive,[switch]$AddToPath,[switch]$OpenFirewall,[string]$FirewallRemoteAddress='LocalSubnet',[switch]$EnableWinRM)
+    param($Plan,[switch]$NonInteractive,[switch]$AddToPath,[switch]$OpenFirewall,[string]$FirewallRemoteAddress='LocalSubnet',[switch]$EnableWinRM,[string]$EnrollmentFile,[string]$ServiceStagingDirectory)
     Assert-PBSGuiAdministrator
+    $serviceOnly='Service' -in $Plan.Components
+    if (-not $serviceOnly -and ($EnrollmentFile -or $ServiceStagingDirectory)) { throw 'Enrollment and service staging options require -Components Service.' }
+    if (-not $serviceOnly -and (Test-Path -LiteralPath (Join-Path $env:ProgramData 'pbsgui/managed-service.json'))) { throw 'This is a service-only SQL host. Install PBSGui management on another computer, or explicitly uninstall/wipe this role before converting it.' }
+    $serviceSetup=@('service-setup')
+    if ($EnrollmentFile) { $serviceSetup+=@('--enrollment',[IO.Path]::GetFullPath($EnrollmentFile)) }
+    if ($ServiceStagingDirectory) { $serviceSetup+=@('--staging-directory',$ServiceStagingDirectory) }
+    if ($serviceOnly) { Invoke-PBSGuiBinary (Join-Path $Plan.PayloadDirectory 'pbsgui-engine.exe') $serviceSetup }
     if ('Desktop' -in $Plan.Components) {
         if (Test-PBSGuiServerCore) { throw 'The original desktop UI requires Windows Desktop Experience. Choose Web or Cli on Server Core.' }
         if (-not (Test-PBSGuiWebView)) { throw 'The desktop UI requires Microsoft Edge WebView2. Use the unified graphical installer to install the runtime, or install the official runtime first.' }
@@ -175,6 +182,7 @@ function Install-PBSGuiComponents {
     if ($AddToPath) { $options.path_added=(Add-PBSGuiPath $Plan.InstallDirectory) -or $options.path_added }
     if ($OpenFirewall) { $options.open_firewall=$true; $options.firewall_remote_address=$FirewallRemoteAddress }
     $options | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Plan.InstallDirectory 'install-options.json') -Encoding utf8
+    if ($serviceOnly) { Invoke-PBSGuiBinary (Join-Path $Plan.InstallDirectory 'pbsgui-engine.exe') ($serviceSetup+@('--apply')) }
     if ($engine -and $engine.PathName -like '*pbsgui-engine-x86_64-pc-windows-msvc.exe*') {
         Invoke-PBSGuiBinary (Join-Path $Plan.InstallDirectory 'pbsgui-engine-x86_64-pc-windows-msvc.exe') @('service','uninstall')
     }

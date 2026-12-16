@@ -12,6 +12,7 @@ name = "pbsgui-engine"
 path = "src/main.rs"
 
 [dependencies]
+url = "2"
 pbs-client = { path = "../pbs-client" }
 pbsgui-ipc = { path = "../pbsgui-ipc" }
 pbsgui-core = { path = "../pbsgui-core" }

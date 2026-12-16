@@ -32,6 +32,7 @@ Var DesktopRadio
 Var WebRadio
 Var CliRadio
 Var AllRadio
+Var ServiceRadio
 Var Core
 Var PathCheckbox
 Var FirewallCheckbox
@@ -202,7 +203,8 @@ Function ValidateComponents
   ${AndIf} $Components != "Web"
   ${AndIf} $Components != "Cli"
   ${AndIf} $Components != "All"
-    MessageBox MB_ICONSTOP "/COMPONENTS must be Desktop, Web, Cli or All." /SD IDOK
+  ${AndIf} $Components != "Service"
+    MessageBox MB_ICONSTOP "/COMPONENTS must be Service, Desktop, Web, Cli or All." /SD IDOK
     SetErrorLevel 1
     Quit
   ${EndIf}
@@ -218,7 +220,7 @@ FunctionEnd
 
 Function ChooseComponents
   Call SkipInstallPages
-  !insertmacro MUI_HEADER_TEXT "Choose your interface" "The shared backup engine is installed with every choice."
+  !insertmacro MUI_HEADER_TEXT "Choose what to install" "Install management interfaces here, or only the backup service on a SQL host."
   nsDialogs::Create 1018
   Pop $0
   ${NSD_CreateRadioButton} 0 12u 100% 18u "Original desktop (requires Desktop Experience and WebView2)"
@@ -229,6 +231,8 @@ Function ChooseComponents
   Pop $CliRadio
   ${NSD_CreateRadioButton} 0 90u 100% 18u "All three interfaces"
   Pop $AllRadio
+  ${NSD_CreateRadioButton} 0 116u 100% 18u "Backup service only (SQL host; managed remotely from PBSGui)"
+  Pop $ServiceRadio
   ${If} $Core == "Server Core"
     EnableWindow $DesktopRadio 0
     EnableWindow $AllRadio 0
@@ -239,6 +243,8 @@ Function ChooseComponents
     ${NSD_Check} $WebRadio
   ${ElseIf} $Components == "Cli"
     ${NSD_Check} $CliRadio
+  ${ElseIf} $Components == "Service"
+    ${NSD_Check} $ServiceRadio
   ${Else}
     ${NSD_Check} $AllRadio
   ${EndIf}
@@ -260,6 +266,10 @@ Function LeaveComponents
   ${NSD_GetState} $AllRadio $0
   ${If} $0 == ${BST_CHECKED}
     StrCpy $Components "All"
+  ${EndIf}
+  ${NSD_GetState} $ServiceRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $Components "Service"
   ${EndIf}
   Call ValidateComponents
 FunctionEnd
@@ -417,6 +427,7 @@ Section Uninstall
   Delete "$INSTDIR\CLI.md"
   Delete "$INSTDIR\LOCAL-ACCOUNTS.md"
   Delete "$INSTDIR\SQL-CREDENTIALS.md"
+  Delete "$INSTDIR\SERVICE.md"
   Delete "$INSTDIR\New-PBSGuiSqlCredentialScript.ps1"
   Delete "$INSTDIR\sql-metadata\metadata-state.sql"
   Delete "$INSTDIR\sql-metadata\metadata-backup.sql"

@@ -264,6 +264,8 @@ fn allowed(role: UserRole, request: &Request) -> bool {
     if matches!(
         request,
         Request::ListUsers
+            | Request::EnrollBackupService { .. }
+            | Request::RemoveBackupService { .. }
             | Request::SaveUser { .. }
             | Request::DeleteUser { .. }
             | Request::RunJob { .. }
@@ -292,6 +294,8 @@ fn allowed(role: UserRole, request: &Request) -> bool {
             | Request::ListSqlConnections
             | Request::ListPbsServers
             | Request::ListRelayAgents
+            | Request::GetBackupServiceSetup
+            | Request::GetBackupServiceConfig { .. }
             | Request::GetEncryptionKey { .. }
             | Request::GetNotifications
             | Request::GetMetrics

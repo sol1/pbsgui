@@ -2,6 +2,7 @@
 
 - [Home]({{wiki}})
 - [Installation choices]({{wiki}}/Installation-Choices)
+- [SQL-host backup services]({{wiki}}/Backup-Services)
 - [Security validation]({{wiki}}/Security-Validation)
 - [Getting started]({{wiki}}/Getting-Started)
 - [Server Core / web configuration]({{wiki}}/Windows-Server-Core)

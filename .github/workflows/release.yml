@@ -201,6 +201,12 @@ jobs:
         shell: pwsh
         run: ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version $env:GITHUB_REF_NAME
 
+      - name: Build separate SQL-host service installer and ZIP
+        shell: pwsh
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+        run: ./scripts/build-service.ps1 -SkipBuild -Version $env:GITHUB_REF_NAME
+
       - name: Test release package listeners and configuration diagnostics
         shell: pwsh
         run: |
@@ -251,6 +257,7 @@ jobs:
           files: |
             dist/pbsgui_${{ env.PBSGUI_INSTALLER_VERSION }}_x64-setup.exe
             dist/pbsgui_${{ env.PBSGUI_INSTALLER_VERSION }}_x64-setup-online.exe
+            dist/pbsgui-service_${{ env.PBSGUI_INSTALLER_VERSION }}_x64-setup.exe
             dist/*.zip
             dist/*.sha256
           fail_on_unmatched_files: true

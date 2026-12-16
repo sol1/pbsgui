@@ -38,6 +38,22 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
         return;
     }
     match request {
+        request @ (Request::GetBackupServiceSetup
+        | Request::EnrollBackupService { .. }
+        | Request::RemoveBackupService { .. }
+        | Request::GetBackupServiceConfig { .. }
+        | Request::ConfigureBackupService { .. }) => {
+            let result = crate::relay::management::handle(request).await;
+            let _ = responder
+                .send(
+                    &result
+                        .map(|view| Reply::BackupServiceManagement { view })
+                        .unwrap_or_else(|e| Reply::Error {
+                            message: format!("{e:#}"),
+                        }),
+                )
+                .await;
+        }
         Request::SqlProvisionPreview { plan, provision } => {
             let result = crate::sql::provision::preview(&plan, &provision, false)
                 .await

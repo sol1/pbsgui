@@ -45,6 +45,7 @@ function Wait-OperationalWeb($Web, $Client, [string]$Url) {
 }
 
 function Test-OperationalPackage([string]$ArchivePath) {
+    if ([IO.Path]::GetFileName($ArchivePath).StartsWith('pbsgui-service-')) { Test-OperationalServicePackage $ArchivePath; return }
     $engine=$null
     try {
     Assert-Operational $IsWindows 'Native Windows package checks must run on Windows.'
@@ -55,7 +56,7 @@ function Test-OperationalPackage([string]$ArchivePath) {
     $script:OperationalMetadata.package_sha256=$expected.ToLowerInvariant()
     $package = Join-Path $script:OperationalOutput 'package'
     Assert-Operational (-not (Test-Path -LiteralPath $package)) 'Package extraction directory already exists; use a fresh output directory.'
-    $required = @('pbsgui-engine.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-ServerCore.ps1','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LICENSE','LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','New-PBSGuiSqlCredentialScript.ps1','sql-metadata/metadata-state.sql','sql-metadata/metadata-backup.sql','sql-metadata/metadata-topology.sql')
+    $required = @('pbsgui-engine.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-ServerCore.ps1','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LICENSE','LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','SERVICE.md','New-PBSGuiSqlCredentialScript.ps1','sql-metadata/metadata-state.sql','sql-metadata/metadata-backup.sql','sql-metadata/metadata-topology.sql')
     $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
     try {
         $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
@@ -218,4 +219,44 @@ namespace PBSGui {
             if(Test-Path -LiteralPath $secretPath){Remove-Item -LiteralPath $secretPath -Force}
         }
     }
+}
+
+function Test-OperationalServicePackage([string]$ArchivePath) {
+    Assert-Operational $IsWindows 'Native service package checks require Windows.'
+    $expected=((Get-Content -LiteralPath ($ArchivePath+'.sha256') -Raw).Trim() -split '\s+')[0]
+    Assert-Operational ((Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash -ieq $expected) 'Service archive checksum mismatch.'
+    $required=@('pbsgui-engine.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1','SERVICE.md','LICENSE')
+    $zip=[IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        $names=@($zip.Entries | ForEach-Object FullName)
+        Assert-Operational (-not (Compare-Object $required $names)) 'Service package includes missing/extra components.'
+        Assert-Operational ($names.Count -eq $required.Count) 'Service package includes duplicate entries.'
+    } finally {$zip.Dispose()}
+    $package=Join-Path $script:OperationalOutput 'package'
+    Assert-Operational (-not (Test-Path -LiteralPath $package)) 'Use a fresh package fixture directory.'
+    [IO.Compression.ZipFile]::ExtractToDirectory($ArchivePath,$package)
+    $engine=Join-Path $package 'pbsgui-engine.exe'
+    Invoke-OperationalTool $engine @('version') | Out-Null
+    Invoke-OperationalTool 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $package 'Install-PBSGui.ps1'),'-Components','Service','-PlanOnly','-InstallDirectory',(Join-Path $script:OperationalOutput 'planned-service')) | Out-Null
+    $instance=Join-Path $script:OperationalOutput 'isolated-service'
+    $staging=Join-Path $script:OperationalOutput 'approved-staging'
+    Invoke-OperationalTool $engine @('service-setup','--data-directory',$instance,'--staging-directory',$staging) | Out-Null
+    Assert-Operational (-not (Test-Path -LiteralPath (Join-Path $instance 'managed-service.json'))) 'Preflight saved the service role.'
+    Invoke-OperationalTool $engine @('service-setup','--data-directory',$instance,'--staging-directory',$staging,'--apply') | Out-Null
+    $role=Get-Content -LiteralPath (Join-Path $instance 'managed-service.json') -Raw | ConvertFrom-Json
+    Assert-Operational ($role.staging_root -eq $staging) 'Service did not retain its locally approved root.'
+    $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$engine;$info.UseShellExecute=$false;$info.CreateNoWindow=$true
+    $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+    foreach($arg in @('serve-service','--data-directory',$instance)){$info.ArgumentList.Add($arg)}
+    $child=[Diagnostics.Process]::new();$child.StartInfo=$info
+    try {
+        [void]$child.Start();$stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.ReadToEndAsync()
+        Assert-Operational (-not $child.WaitForExit(2000)) 'Unenrolled service did not remain available for setup.'
+        Assert-Operational (-not (Test-Path -LiteralPath $staging)) 'Unconfigured service changed an unapproved staging folder.'
+        Assert-Operational (-not (Test-Path -LiteralPath (Join-Path $instance 'users.json'))) 'Service-only role created local application users.'
+        $child.Kill($true);$child.WaitForExit()
+        $logs=$stdout.GetAwaiter().GetResult()+$stderr.GetAwaiter().GetResult()
+        Assert-Operational ($logs -notmatch 'engine serving IPC') 'Service-only role started a local application interface.'
+    } finally {if(-not $child.HasExited){$child.Kill($true);$child.WaitForExit()};$child.Dispose()}
+    $script:OperationalMetadata.package_sha256=$expected.ToLowerInvariant()
 }

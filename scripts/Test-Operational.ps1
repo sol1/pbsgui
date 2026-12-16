@@ -85,6 +85,12 @@ switch ($Profile) {
                 Assert-Operational ($firewall.Stdout -match 'test result: ok\. [1-9][0-9]* passed') 'Windows Firewall selection executed no tests.'
             }
         } else { Add-OperationalSkip 'OFF-12' 'Native Windows Firewall create, re-enable and ownership guard' 'Requires elevated disposable Windows; only a UUID-named fixture rule is changed and removed.' }
+        if ($IsWindows -and $canTestPipes) {
+            Invoke-OperationalCheck 'OFF-14' 'Managed SQL service staging ownership and native ACL safety' {
+                $staging=Invoke-OperationalTool $cargo @('test','--locked','-p','pbsgui-engine','--bin','pbsgui-engine','managed_service_native_acl','--','--ignored')
+                Assert-Operational ($staging.Stdout -match 'test result: ok\. [1-9][0-9]* passed') 'Managed service ACL selection executed no tests.'
+            }
+        } else { Add-OperationalSkip 'OFF-14' 'Managed SQL service staging ownership and native ACL safety' 'Requires elevated disposable Windows; only a newly created private fixture directory is changed.' }
         Add-OperationalSkip 'LIVE' 'Live PBS / SQL / Windows services' 'Choose an explicit live profile and disposable test targets; offline success does not qualify production recovery.'
     }
     'Package' {

@@ -297,3 +297,20 @@ Windows account. Its separate temporary password is prompted or read from
 preflight and returns no application data; settings/data commands require sign-in.
 Foreground engine instances may use `serve --data-directory ABSOLUTE_PATH --socket UNIQUE_NAME`;
 their OS credential namespace is isolated from the installed service.
+
+## Backup service management
+
+```powershell
+pbsgui-cli services list
+pbsgui-cli services setup
+pbsgui-cli services show DB01
+pbsgui-cli services configure DB01 --writer 'DOMAIN\SqlServiceAccount'
+pbsgui-cli services unlink DB01
+```
+
+The interactive Relay/Backup services menu offers the same setup/status/config
+operations. Enrollment is Admin-only. The browser/desktop wizard downloads a
+private file directly. For explicit CLI export, use `--reveal --json services
+enroll DB01 --controller manager:8317` and save only `view.enrollment` from the
+reply to a private JSON file. Without `--reveal`, credential output is redacted.
+Unlink revokes controller access without remotely uninstalling or deleting data.

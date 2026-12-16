@@ -1,6 +1,6 @@
 # Choose an interface during installation
 
-The unified Windows graphical installer offers four choices:
+The unified Windows graphical installer offers these choices:
 
 | Choice | Installed applications |
 | --- | --- |
@@ -8,6 +8,11 @@ The unified Windows graphical installer offers four choices:
 | Web | Browser UI host, web configuration console and shared engine |
 | CLI | Full interactive/scriptable terminal interface and shared engine |
 | All three | Desktop, web, CLI and shared engine |
+| Backup service only | SQL-host engine service and maintenance scripts; managed from PBSGui elsewhere |
+
+The independently downloadable `pbsgui-service_VERSION_x64-setup.exe` and service
+ZIP contain no UI or WebView2 payload. See [SERVICE.md](SERVICE.md) for enrollment,
+approved staging roots, role permissions and the network connections required.
 
 Desktop needs Windows Desktop Experience and Microsoft Edge WebView2. It is
 unavailable on Windows Server Core. Web and CLI need neither WebView2 nor IIS.

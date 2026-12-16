@@ -14,7 +14,7 @@ function New-TestModule {
     Import-Module (Join-Path $repo 'scripts/PBSGui.Installer.psm1') -Force -PassThru
 }
 $passed=0
-foreach ($mode in @('Desktop','Web','Cli','All')) {
+foreach ($mode in @('Service','Desktop','Web','Cli','All')) {
     $module=New-TestModule
     $destination=Join-Path $fixture $mode
     $plan=Get-PBSGuiInstallPlan $payload $destination $mode

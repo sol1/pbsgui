@@ -31,6 +31,7 @@ pub async fn serve(
     action: StageAction,
     file: &str,
 ) -> anyhow::Result<u64> {
+    let _configuration = super::managed_agent::STAGING_GATE.read().await;
     let bytes=std::fs::read(path()).context("Configure native staging locally: pbsgui-engine relay staging --directory PATH --writer SQL_SERVICE_IDENTITY")?;
     ensure!(
         bytes.len() < 65536,

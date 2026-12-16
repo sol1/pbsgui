@@ -508,6 +508,41 @@ pub async fn run() -> anyhow::Result<()> {
         Command::Relay => {
             client.execute(Request::ListRelayAgents).await?;
         }
+        Command::Services { action } => match action {
+            Services::List => {
+                client.execute(Request::ListRelayAgents).await?;
+            }
+            Services::Setup => {
+                client.execute(Request::GetBackupServiceSetup).await?;
+            }
+            Services::Show { name } => {
+                client
+                    .execute(Request::GetBackupServiceConfig { name })
+                    .await?;
+            }
+            Services::Configure {
+                name,
+                writer_identities,
+            } => {
+                client
+                    .execute(Request::ConfigureBackupService {
+                        name,
+                        writer_identities,
+                    })
+                    .await?;
+            }
+            Services::Unlink { name } => {
+                execute(&client, Request::RemoveBackupService { name }, args.yes).await?;
+            }
+            Services::Enroll { name, controller } => {
+                if !client.reveal {
+                    bail!("Enrollment credentials are private. Use --reveal explicitly, or download a private enrollment file from the web/desktop Backup Services page");
+                }
+                if args.yes || interactive::confirm("Create and display this private service enrollment? Save only the view.enrollment object to a private file")? {
+                    client.execute(Request::EnrollBackupService{name,controller,confirmed:true}).await?;
+                }
+            }
+        },
         Command::EngineService { action } => engine_service(action)?,
         Command::Web { args } => sibling("pbsgui-config", args)?,
         Command::Request { file } => {
@@ -698,6 +733,7 @@ pub fn destructive(request: &Request) -> bool {
     matches!(
         request,
         Request::DeleteJob { .. }
+            | Request::RemoveBackupService { .. }
             | Request::DeletePbsServer { .. }
             | Request::DeleteSqlConnection { .. }
             | Request::Restore { .. }
