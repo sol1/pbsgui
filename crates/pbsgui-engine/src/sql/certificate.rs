@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex};
 use tokio_util::compat::TokioAsyncWriteCompatExt;
 use x509_parser::prelude::*;
 
+#[cfg(test)]
+mod tests;
+
 pub fn fingerprint(der: &[u8]) -> String {
     Sha256::digest(der)
         .iter()
@@ -76,8 +79,16 @@ pub async fn preview(server: &str, port: Option<u16>) -> anyhow::Result<SqlCerti
             result.err().map(|e| e.to_string()).unwrap_or_default()
         )
     })?;
-    let (_, cert) = parse_x509_certificate(&der)
-        .map_err(|_| anyhow::anyhow!("SQL server supplied an unreadable X.509 certificate"))?;
+    describe(server, port, &der)
+}
+
+pub(crate) fn describe(
+    server: &str,
+    port: u16,
+    der: &[u8],
+) -> anyhow::Result<SqlCertificatePreview> {
+    let (_, cert) = parse_x509_certificate(der)
+        .map_err(|_| anyhow::anyhow!("Server supplied an unreadable X.509 certificate"))?;
     let dns_names = cert
         .subject_alternative_name()
         .ok()
@@ -90,7 +101,7 @@ pub async fn preview(server: &str, port: Option<u16>) -> anyhow::Result<SqlCerti
                 .collect()
         })
         .unwrap_or_default();
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&der);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(der);
     let lines = encoded
         .as_bytes()
         .chunks(64)
@@ -100,7 +111,7 @@ pub async fn preview(server: &str, port: Option<u16>) -> anyhow::Result<SqlCerti
     Ok(SqlCertificatePreview {
         server: server.to_string(),
         port,
-        sha256: fingerprint(&der),
+        sha256: fingerprint(der),
         subject: cert.subject().to_string(),
         issuer: cert.issuer().to_string(),
         not_before: cert.validity().not_before.to_string(),

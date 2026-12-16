@@ -29,9 +29,9 @@ The repository ignores `artifacts/`.
 | --- | --- | --- |
 | OFF-01 | Rust formatting matches the repository | Source only |
 | OFF-02 | Existing PBS protocol/index/blob/crypto tests pass; live tests stay ignored | Local data |
-| OFF-03 | Legacy engine regressions and new file/store workflows pass | Temporary files, in-memory credentials |
+| OFF-03 | Legacy engine/file/store regressions, credential-free PBS discovery, SQL pre-login certificate pins, IPv6 and secret redaction | Temporary files, in-memory credentials, loopback TLS fixtures |
 | OFF-04 | Shared core, web authentication/config and CLI subprocess tests pass | Temporary fixtures |
-| OFF-05 | Browser transport, HTTP UUID creation, actual SQL/PBS/job forms and web settings | Node VM fixtures |
+| OFF-05 | Browser transport, HTTP UUID creation, guided PBS forms, explicit SQL certificate acceptance, settings version and firewall copy fallback | Node VM fixtures |
 | OFF-06 | CLI executable builds for actual subprocess checks | Debug binaries |
 | OFF-07 | Real engine handler, real HTTP host and actual CLI agree on persisted state | Test-only pipe, loopback, temporary stores |
 | OFF-08 | Production IPC listener can exchange messages using its normal ACL | Temporary named pipes/Unix sockets |
@@ -39,7 +39,7 @@ The repository ignores `artifacts/`.
 | OFF-10 | Full-version installer naming, component/upgrade guards, PATH/firewall choices, optional WinRM, uninstall/wipe, wrong-host and reparse rejection | Fixture files and mocked destructive APIs; elevated Windows uses a numeric SYSTEM task fixture without vault access |
 | OFF-11 | Configuration owner/ACL protection applies to existing files and rejects junction traversal | Elevated Windows, isolated fixture directories |
 | OFF-12 | Actual Windows Firewall rule creation, idempotent re-enable and foreign-owner refusal | Elevated disposable Windows; UUID-named temporary rule removed on completion |
-| PKG-01 | ZIP integrity, expected contents, executable startup, configuration and HTTP/TLS lifecycle work | Extracted package and disposable configuration |
+| PKG-01 | ZIP integrity, executable startup, matching console/browser deployment identity, saved-port firewall command and HTTP/TLS lifecycle | Extracted package and disposable configuration |
 
 OFF-08 needs elevation on Windows because production named pipes permit SYSTEM
 and Administrators only. A non-elevated run records that stage as skipped. OFF-07

@@ -31,6 +31,10 @@ are development builds rather than a published production release.
 
 ## Prerequisites
 
+For packaged releases, use the [fork releases]({{repo}}/releases) and check the
+full `cormier-core.N` filename. `pbsgui-config show` and web Settings identify the
+running deployment and commit. Windows numeric product metadata alone is 0.4.0.
+
 - Windows x64. The intended server targets include Windows Server 2019/2022/2025
   Core; qualify the actual server and its backup/restore environment before production.
 - Administrator access to install services and run the local configuration/backup consoles.
@@ -40,7 +44,8 @@ are development builds rather than a published production release.
   `sysadmin` access required by VDI. Integrated authentication uses the service
   account, normally `NT AUTHORITY\SYSTEM`.
 - A SQL Server certificate matching the configured hostname and trusted by the
-  engine service identity; self-signed login certificates are not implicitly trusted.
+  engine service identity, or explicit preview/acceptance with **Trust server
+  certificate**. Self-signed login certificates are not implicitly trusted.
 - For remote browser access, a reachable listener and an administration-subnet
   firewall rule. TLS is optional; its automatic machine certificate can be
   replaced separately when a browser-trusted identity is available.

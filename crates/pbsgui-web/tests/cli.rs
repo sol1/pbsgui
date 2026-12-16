@@ -18,6 +18,7 @@ fn console_initializes_rotates_and_rejects_invalid_updates_without_overwriting()
     let shown = String::from_utf8(shown.stdout).unwrap();
     assert!(shown.contains("0.0.0.0:8079"));
     assert!(shown.contains("Enforce TLS: false"));
+    assert!(shown.contains(&format!("Deployment: {}", pbsgui_web::deployment_version())));
     assert!(!shown.contains(&config.access_key_hash));
     assert!(!shown.contains("Administrator access key (shown once)"));
     let invalid = cli(&path)
@@ -37,6 +38,55 @@ fn console_initializes_rotates_and_rejects_invalid_updates_without_overwriting()
     let service = cli(&path).args(["service", "install"]).output().unwrap();
     assert!(!service.status.success());
     assert!(String::from_utf8_lossy(&service.stderr).contains("omit --config"));
+}
+
+#[test]
+fn console_shows_deployment_at_entry_and_prints_the_saved_ports_manual_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("web.json");
+    assert!(cli(&path)
+        .arg("reset-key")
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(cli(&path)
+        .args(["set", "--listen", "0.0.0.0:8585"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let output = cli(&path)
+        .args(["firewall", "--show-command"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(printed.contains("New-NetFirewallRule -DisplayName 'PBSGui web 8585' -Direction Inbound -Protocol TCP -LocalPort 8585 -Action Allow"));
+    assert!(printed.contains("elevated PowerShell"));
+    let mut child = cli(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"1\n16\n0\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    let printed = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        printed
+            .matches(&format!("Deployment: {}", pbsgui_web::deployment_version()))
+            .count()
+            >= 2
+    );
+    assert!(printed.contains("16 Show configured-port firewall command"));
+    assert!(printed.contains("-LocalPort 8585 -Action Allow"));
 }
 
 #[test]

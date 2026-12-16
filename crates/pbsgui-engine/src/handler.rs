@@ -292,6 +292,36 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             let _ = responder.send(&deleted_reply(result)).await;
         }
 
+        Request::PreviewPbsCertificate { host, port } => {
+            let reply = match crate::pbs_setup::preview(&host, port).await {
+                Ok(certificate) => Reply::PbsCertificatePreview { certificate },
+                Err(error) => Reply::Error {
+                    message: format!("{error:#}"),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
+        Request::ParsePbsRepository { repository } => {
+            let reply = crate::pbs_setup::parse(&repository).unwrap_or_else(|error| Reply::Error {
+                message: format!("{error:#}"),
+            });
+            let _ = responder.send(&reply).await;
+        }
+        Request::BrowsePbs {
+            connection,
+            fingerprint,
+            secret,
+            server_id,
+            datastore,
+        } => {
+            let reply =
+                crate::pbs_setup::browse(connection, fingerprint, secret, server_id, datastore)
+                    .await
+                    .unwrap_or_else(|error| Reply::Error {
+                        message: format!("{error:#}"),
+                    });
+            let _ = responder.send(&reply).await;
+        }
         Request::ListPbsServers => {
             let store = connstore::pbs_servers();
             let reply = match store.load_error() {

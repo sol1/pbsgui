@@ -229,6 +229,55 @@ async fn list_relay_agents() -> Result<Vec<RelayAgentInfo>, String> {
 
 /// Create or update a SQL connection; `secret` is stored only when present.
 #[tauri::command]
+async fn preview_pbs_certificate(
+    host: String,
+    port: u16,
+) -> Result<pbsgui_ipc::CertificatePreview, String> {
+    let replies = request_all(Request::PreviewPbsCertificate { host, port }).await?;
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies
+        .into_iter()
+        .find_map(|reply| match reply {
+            Reply::PbsCertificatePreview { certificate } => Some(certificate),
+            _ => None,
+        })
+        .ok_or_else(|| "Engine returned no PBS certificate".into())
+}
+
+#[tauri::command]
+async fn browse_pbs(
+    connection: pbsgui_ipc::PbsSetup,
+    fingerprint: String,
+    secret: Option<String>,
+    server_id: Option<String>,
+    datastore: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let replies = request_all(Request::BrowsePbs {
+        connection,
+        fingerprint,
+        secret,
+        server_id,
+        datastore,
+    })
+    .await?;
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies.into_iter().find_map(|reply|match reply {Reply::PbsBrowse {datastores,namespaces,selected_datastore,warnings}=>Some(serde_json::json!({"datastores":datastores,"namespaces":namespaces,"selected_datastore":selected_datastore,"warnings":warnings})),_=>None}).ok_or_else(||"Engine returned no PBS destinations".into())
+}
+
+#[tauri::command]
+async fn parse_pbs_repository(repository: String) -> Result<serde_json::Value, String> {
+    let replies = request_all(Request::ParsePbsRepository { repository }).await?;
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies.into_iter().find_map(|reply|match reply {Reply::PbsRepositoryParts {connection,datastore,namespace}=>Some(serde_json::json!({"connection":connection,"datastore":datastore,"namespace":namespace})),_=>None}).ok_or_else(||"Engine returned no PBS repository parts".into())
+}
+
+#[tauri::command]
 async fn save_sql_connection(
     connection: SqlConnection,
     secret: Option<String>,
@@ -781,6 +830,9 @@ pub fn run() {
         delete_sql_connection,
         list_relay_agents,
         list_pbs_servers,
+        preview_pbs_certificate,
+        browse_pbs,
+        parse_pbs_repository,
         save_pbs_server,
         delete_pbs_server,
         test_pbs_server,

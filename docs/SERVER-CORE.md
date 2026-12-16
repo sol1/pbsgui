@@ -50,7 +50,55 @@ or remove the old service. It never deletes backup configuration or stored secre
 The installer asks about system PATH and a scoped web firewall rule; both are
 optional. `-AddToPath -OpenFirewall` supplies the choices for unattended setup.
 
+## Add a PBS server
+
+In web or desktop **PBS servers**, guided setup is the default. Enter the friendly
+name, server hostname/IP, port (8007 by default), PBS user, realm and API token
+name in separate fields. Use **Preview certificate**, compare the SHA-256
+fingerprint with the server through a trusted channel, then **Accept this
+certificate**. Preview does not send API credentials. Self-signed, expired and
+hostname-mismatched certificates can be accepted; subsequent connections must
+match the accepted fingerprint.
+
+Enter the token secret and **Connect and load destinations**. Choose an accessible
+datastore and optional namespace, then **Test and save server**. PBSGui constructs
+the repository automatically and verifies effective Datastore.Backup permission
+before saving. If namespace discovery is unavailable, use manual destination
+names and test them. No additional audit/admin privilege is required to list
+destinations already accessible to the token.
+
+Editing a saved connection retains its pin and secret. Changing its server,
+port or token identity requires the secret again. **Advanced** retains the full
+repository-string/fingerprint form for manual or legacy connections. The same
+guided workflow is available in `pbsgui-cli pbs add` and `pbs edit ID`.
+
 ## Console management
+
+Core 6 shows the full deployment version and source commit at console startup,
+in **Show settings**, and in web **Settings**. Release filenames carry the full
+fork version too; Windows' numeric product metadata alone cannot distinguish
+Core releases.
+
+The console menu offers **Show configured-port firewall command** and **Try to
+enable configured port**. Web Settings offers the same command with a Copy button
+and identifies the target server. The scriptable commands are:
+
+```powershell
+pbsgui-config firewall --show-command
+pbsgui-config firewall --try-enable
+```
+
+Showing a command does not change firewall policy. If automatic setup fails,
+copy the command and run it in elevated PowerShell on the indicated server.
+The exact manual template uses the saved listener port in both positions:
+
+```powershell
+New-NetFirewallRule -DisplayName 'PBSGui web {ConfiguredPort}' -Direction Inbound -Protocol TCP -LocalPort {ConfiguredPort} -Action Allow
+```
+
+Automatic setup uses the engine's owned Domain/Private rule. The manual command
+above uses Windows' default profiles. Confirm remote access separately with
+`Test-NetConnection SERVER -Port PORT`; a local check cannot prove inbound access.
 
 ```powershell
 & 'C:\Program Files\PBSGui\pbsgui-config.exe'

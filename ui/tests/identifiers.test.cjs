@@ -71,6 +71,7 @@ test("SQL connection test and save work without crypto.randomUUID", async () => 
 
 test("PBS connection test and save work without crypto.randomUUID", async () => {
   const app = frontend();
+  app.el("pbs-advanced-mode").checked = true;
   app.el("pbs-name").value = "PBS fixture";
   app.el("pbs-repository").value = "user@pbs!token@backup:store";
   app.el("pbs-fingerprint").value = "fixture-fingerprint";
@@ -105,6 +106,7 @@ test("editing existing SQL/PBS connections and jobs retains IDs without generati
   await app.context.submitSqlConnForm({ preventDefault() {} });
   assert.equal(app.calls.find((call) => call.name === "save_sql_connection").args.connection.id, "existing-sql");
   app.el("pbs-name").value = "Existing PBS";
+  app.el("pbs-advanced-mode").checked = true;
   app.el("pbs-repository").value = "repository";
   app.el("pbs-fingerprint").value = "fingerprint";
   await app.context.testPbsForm();

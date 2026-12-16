@@ -56,16 +56,31 @@ can be enabled explicitly. Enabling TLS uses a persistent, protected self-signed
 machine identity unless a replacement PEM pair has been installed separately.
 Browser trust warnings are expected for that automatic identity. Configuration
 diagnostics pin its certificate and verify handshake signatures; they do not
-disable certificate validation globally. These web changes do not relax SQL's
-trusted, hostname-matching certificate requirement below.
+disable certificate validation globally. Web TLS policy is separate from SQL trust.
 
-Use a SQL Server certificate whose SAN matches the configured host, issued by a
+By default, use a SQL Server certificate whose SAN matches the configured host, issued by a
 CA trusted by the backup service identity. With the default LocalSystem service,
 install the intended issuing CA/intermediate certificates into the appropriate
 Local Computer trust stores. A self-signed SQL login certificate is no longer
 accepted automatically. SQL connectivity/readiness checks report certificate
 failures. This is separate from PBS fingerprint pinning and the browser's web
 listener certificate.
+
+Core 5 adds explicit per-connection **Trust server certificate** acceptance. The
+operator must preview and accept the server certificate; chain trust, validity
+dates and hostname matching are then replaced by an exact SHA-256 pin checked
+before LOGIN7. Preview itself aborts before login. Changed certificates fail
+before credentials are sent. Verify the displayed fingerprint independently.
+The native Tiberius callback patch is documented in `vendor/tiberius/README.pbsgui.md`.
+Core 6's isolated TDS/TLS fixtures cover preview without login, accepted expired
+self-signed/name-mismatched certificates, default strict trust and changed pins.
+
+Guided PBS setup likewise requires preview and acceptance before discovery sends
+API token credentials. Its TLS preview sends no HTTP request. Discovery enforces
+the pin, bounds metadata responses, rejects header injection, redacts reflected
+secrets and limits stored-secret reuse to the same host/port/token identity.
+Only token-accessible datastores/namespaces are listed; no extra audit/admin grant
+is required just for discovery. TLS signatures remain checked during preview.
 
 ## Recorded scanner results
 

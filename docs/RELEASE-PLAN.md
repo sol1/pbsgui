@@ -15,8 +15,27 @@
 
   Identify the target server and elevated PowerShell requirement. Run all
   deferred validation before publishing Core 6.
+  Show the actual deployment build/version at pbsgui-config startup, in Show
+  settings, and in the web Settings page, including the fork suffix and commit.
 - Core 7: local user management, mandatory master-admin creation after initial
   access-key entry, required credentials for application access, and Admin,
-  Config and Read-only role enforcement in the backend.
+  Config and Read-only role enforcement in the backend across web, desktop and
+  CLI. Config may edit settings, connections and jobs. Admin additionally runs
+  backups/restores and manages users. Read-only may only view data; no settings
+  changes or starting operations. These role boundaries were explicitly selected.
+  Config changes take effect on saved schedules without Admin approval; manual
+  backup/restore actions remain Admin-only.
 
 PBSGui remains independent of Common.UI and the operator's other applications.
+
+## Core 9: minimum SQL backup credentials
+
+Implement the full [Core 9 specification](plans/CORE9-MINIMUM-SQL-BACKUP-CREDENTIALS.md)
+across web, CLI, desktop, engine, IPC/relay protocols, documentation and packages.
+Use restricted selected-database backup credentials (default `pbsBackupUser`),
+native backups to protected SQL-host staging, durable pending-upload recovery,
+explicit provisioning preview/apply and separate temporary elevated restore
+credentials. Preserve the engine's LocalSystem identity and existing data.
+Release qualification requires a real restricted-login SQL/PBS backup/restore
+test plus the specified failure, permission and compatibility scenarios.
+This queued capability does not change the earlier release scope.

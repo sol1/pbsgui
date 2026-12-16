@@ -87,6 +87,9 @@ impl Context {
         let state = self.status.lock().unwrap().clone();
         let selected = certificate(saved, &self.path);
         View {
+            deployment_version: crate::deployment_version(),
+            firewall_command: crate::firewall::command(saved.listen.port()),
+            firewall_target: crate::firewall::target_server(),
             saved: Options::from(saved),
             active: Options::from(&self.active),
             restart_required: revision(saved) != revision(&self.active)
@@ -148,6 +151,9 @@ fn revision(config: &Config) -> String {
 
 #[derive(Serialize)]
 pub(crate) struct View {
+    deployment_version: &'static str,
+    firewall_command: String,
+    firewall_target: String,
     saved: Options,
     active: Options,
     certificate: Certificate,
@@ -342,4 +348,14 @@ pub(crate) async fn test(
         "web administrator tested the active listener"
     );
     Ok(Json(report))
+}
+
+pub(crate) async fn firewall(
+    State(app): State<App>,
+    Json(input): Json<Revision>,
+) -> Result<Json<crate::firewall::Report>, Problem> {
+    let context = context(&app)?;
+    let _guard = context.gate.lock().await;
+    let saved = context.checked(&input.revision)?;
+    Ok(Json(crate::firewall::try_enable(saved.listen.port()).await))
 }

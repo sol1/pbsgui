@@ -29,6 +29,7 @@
     <main class="content">
       <section id="settings-view" class="hidden">
         <div class="section-head"><h1>Web interface settings</h1><button id="settings-reload" type="button">Reload settings</button></div>
+        <p id="settings-deployment" class="muted"></p>
         <p class="muted">Manage this server's browser interface. Save changes, then restart the web interface to apply them. Restarting ends browser sessions; backup jobs continue in the engine.</p>
         <p id="settings-status" class="settings-status" role="status" aria-live="polite"></p>
         <div class="settings-layout">
@@ -60,6 +61,14 @@
               <button id="settings-cert-install" class="primary" type="submit">Install certificate</button>
             </form>
           </div>
+        </div>
+        <div class="settings-panel">
+          <h2>Firewall access</h2>
+          <p id="settings-firewall-target" class="muted"></p>
+          <p class="help muted">For the saved listener port. Run the command in elevated PowerShell on this PBSGui server. It uses Windows' default profiles. The automatic engine helper manages its own Domain/Private rule.</p>
+          <textarea id="settings-firewall-command" readonly rows="3" aria-label="Configured port firewall command"></textarea>
+          <div class="actions"><button id="settings-firewall-copy" type="button">Copy PowerShell command</button><button id="settings-firewall-enable" type="button">Try to enable (Domain/Private)</button></div>
+          <p id="settings-firewall-result" role="status"></p>
         </div>
         <div class="settings-panel settings-apply">
           <h2>Apply saved settings</h2>
@@ -396,6 +405,20 @@
           <label>Name
             <input id="pbs-name" type="text" required placeholder="Main PBS" />
           </label>
+          <label class="check"><input id="pbs-advanced-mode" type="checkbox" /> Advanced: enter a repository string manually</label>
+          <fieldset id="pbs-guided-connection" class="pbs-setup-panel">
+            <legend>1. Server and API token</legend>
+            <div class="pbs-setup-grid">
+              <label>Server hostname or IP<input id="pbs-host" type="text" placeholder="pbs.example.com" autocomplete="off" /></label>
+              <label>Port<input id="pbs-port" type="number" min="1" max="65535" value="8007" /></label>
+              <label>PBS user<input id="pbs-username" type="text" placeholder="backup" autocomplete="off" /></label>
+              <label>Realm<input id="pbs-realm" type="text" value="pbs" list="pbs-realms" /><datalist id="pbs-realms"><option value="pbs"></option><option value="pam"></option></datalist></label>
+              <label>API token name<input id="pbs-token-name" type="text" placeholder="pbsgui" autocomplete="off" /></label>
+            </div>
+            <p class="help muted">Use a PBS API token with DatastoreBackup access to the destination. Enter its user, realm and token name separately; PBSGui builds the connection string for you.</p>
+          </fieldset>
+          <fieldset id="pbs-advanced-fields" class="pbs-setup-panel hidden" disabled>
+          <legend>Manual connection</legend>
           <label>Repository
             <input id="pbs-repository" type="text" required
                    placeholder="user@pbs!token@host:8007:datastore[/namespace]" />
@@ -406,12 +429,32 @@
           <label>Server fingerprint (SHA-256)
             <input id="pbs-fingerprint" type="text" required placeholder="AA:BB:..:FF" />
           </label>
+          </fieldset>
           <label>API token secret
             <input id="pbs-secret" type="password" placeholder="token secret" />
             <span id="pbs-secret-note" class="muted"></span>
           </label>
+          <fieldset id="pbs-guided-steps" class="pbs-setup-panel">
+            <legend>2. Review the server certificate</legend>
+            <p class="help muted">Preview does not send your token. Compare the fingerprint with the PBS server, then accept the exact certificate to use for encrypted connections.</p>
+            <div class="actions"><button id="pbs-cert-preview" type="button">Preview certificate</button><button id="pbs-cert-accept" type="button" disabled>Accept this certificate</button></div>
+            <div id="pbs-cert-details"></div><p id="pbs-cert-status" role="status"></p>
+            <h3>3. Choose the backup destination</h3>
+            <button id="pbs-load-destinations" type="button" disabled>Connect and load destinations</button>
+            <div id="pbs-destination-pickers" class="pbs-setup-grid">
+              <label>Datastore<select id="pbs-datastore"><option value="">Select a datastore</option></select></label>
+              <label>Namespace<select id="pbs-namespace"><option value="">Root namespace</option></select></label>
+            </div>
+            <label class="check"><input id="pbs-manual-destination" type="checkbox" /> Enter datastore and namespace names manually</label>
+            <div id="pbs-destination-manual" class="pbs-setup-grid hidden">
+              <label>Datastore<input id="pbs-datastore-manual" type="text" placeholder="backups" /></label>
+              <label>Namespace (optional)<input id="pbs-namespace-manual" type="text" placeholder="team/project; blank for root" /></label>
+            </div>
+            <p id="pbs-destination-status" role="status"></p>
+            <p id="pbs-destination-summary" class="muted"></p>
+          </fieldset>
           <div class="actions">
-            <button type="submit" class="primary">Save server</button>
+            <button id="pbs-save" type="submit" class="primary">Test and save server</button>
             <button id="pbs-test" type="button">Test connection</button>
             <button id="pbs-clear" type="button">Clear</button>
           </div>
