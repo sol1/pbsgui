@@ -39,6 +39,7 @@ The repository ignores `artifacts/`.
 | OFF-10 | Full-version installer naming, component/upgrade guards, PATH/firewall choices, optional WinRM, uninstall/wipe, wrong-host and reparse rejection | Fixture files and mocked destructive APIs; elevated Windows uses a numeric SYSTEM task fixture without vault access |
 | OFF-11 | Configuration owner/ACL protection applies to existing files and rejects junction traversal | Elevated Windows, isolated fixture directories |
 | OFF-12 | Actual Windows Firewall rule creation, idempotent re-enable and foreign-owner refusal | Elevated disposable Windows; UUID-named temporary rule removed on completion |
+| OFF-14 | Managed-service staging root ACLs, no writer delete-root access, unrelated-folder preservation and junction rejection | Elevated disposable Windows; a new private fixture directory only, with injected SQL identity metadata and no SQL database operations |
 | PKG-01 | ZIP integrity, executable startup, matching console/browser deployment identity, saved-port firewall command and HTTP/TLS lifecycle | Extracted package and disposable configuration |
 
 OFF-08 needs elevation on Windows because production named pipes permit SYSTEM

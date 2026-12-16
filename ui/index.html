@@ -13,6 +13,7 @@
         <button id="tab-jobs" class="tab active" type="button">Jobs</button>
         <button id="tab-browse" class="tab" type="button">Browse &amp; restore</button>
         <button id="tab-sql" class="tab" type="button">SQL Servers</button>
+        <button id="tab-services" class="tab" type="button">Backup Services</button>
         <button id="tab-pbs" class="tab" type="button">PBS servers</button>
         <button id="tab-notify" class="tab" type="button">Notifications</button>
         <button id="tab-settings" class="tab hidden" type="button">Settings</button>
@@ -386,10 +387,9 @@
         <h2>Relay agents</h2>
         <p class="help muted">For a remote SQL Server, run a thin pbsgui agent on the database
           host that streams its backup to this machine (the proxy), which does the
-          compression, encryption, and upload so the database server keeps its CPU. Set one up
-          with <code>pbsgui-engine relay add-agent &lt;name&gt;</code> here, run the printed
-          <code>relay join</code> command on the SQL host, then use the "Relay" button on a
-          saved connection to route it through that agent.</p>
+          compression, encryption, and upload so the database server keeps its CPU.
+          Enroll and configure a service from <strong>Backup Services</strong>, then
+          use the saved connection's service selector to bind it.</p>
         <div id="relay-agents"><div class="muted">This machine is not configured as a relay proxy.</div></div>
         <h2>Discovered instances</h2>
         <div id="sql-list">
@@ -398,6 +398,32 @@
       </section>
 
       <!-- PBS servers -->
+      <section id="services-view" class="hidden">
+        <div class="section-header"><h1>Backup Services</h1><button id="services-refresh" type="button">Refresh status</button></div>
+        <p>Install only the backup service on SQL hosts. Manage their setup, configuration and backup jobs here.</p>
+        <p id="services-controller" class="muted"></p>
+        <p><a id="services-installer" class="hidden">Download service-only installer</a></p>
+        <form id="services-enroll" class="hidden">
+          <h2>Add a SQL-host service</h2>
+          <label>Service name<input id="services-name" required maxlength="64" pattern="[A-Za-z0-9-]+" placeholder="DB01"></label>
+          <label>Controller address reachable from the SQL host<input id="services-address" required placeholder="backup-manager:8317"></label>
+          <p>Each service receives its own credential and pinned controller certificate. Browser enrollment requires HTTPS.</p>
+          <label><input id="services-confirm" type="checkbox" required> Create a private enrollment file for this service.</label>
+          <button id="services-enroll-submit" class="primary" type="submit">Create enrollment file</button>
+        </form>
+        <div id="services-download"></div>
+        <h2>Registered SQL hosts</h2>
+        <div id="services-list"></div>
+        <form id="service-config" class="hidden">
+          <h2 id="service-config-title">SQL-host configuration</h2>
+          <p>Approved local staging folder: <code id="service-config-root"></code></p>
+          <p>Choose the installed SQL Database Engine service accounts that may write backup files. These are Windows service accounts, separate from the restricted SQL backup login.</p>
+          <div id="service-config-writers"></div>
+          <button id="service-config-save" class="primary" type="submit">Save staging configuration</button>
+          <button id="service-config-close" type="button">Close</button>
+        </form>
+        <p id="services-status" role="status" style="white-space:pre-wrap"></p>
+      </section>
       <section id="pbs-view" class="hidden">
         <div class="section-head">
           <h1>PBS servers</h1>
@@ -724,6 +750,7 @@
     <script src="transport.js"></script>
       <script src="accounts.js"></script>
     <script src="sql-native.js"></script>
+    <script src="services.js"></script>
     <script src="main.js"></script>
   </body>
 </html>

@@ -59,3 +59,16 @@ See [SQL credentials](SQL-CREDENTIALS.md) and [accounts](LOCAL-ACCOUNTS.md).
 Core 9 was published as v0.4.0-cormier-core.9 from merge 7d4d01a.
 Core 10 removes the exact-tag validation bypass, adds account/native staging
 regressions, fixes verification findings, and requires the normal CI/release gates.
+
+## Core 11 and Core 12
+
+Core 11 restricts firewall cleanup to exact app-owned local rules, preserving
+manual labels, unrelated ports/rules and built-in Windows rules. It is published
+as v0.4.0-cormier-core.11 from merge 70d94c5 with normal CI/package/security gates.
+
+Core 12 separates SQL-host service installation from management. Provide a small
+service-only installer/ZIP and a Service selection in the combined installer.
+Manage enrollment, approved staging configuration, status and backup jobs from
+PBSGui. Remote restart, upgrade and uninstall are explicitly outside this scope.
+Agent-free Always On remains available. TLS-enabled web listeners redirect plain
+HTTP to HTTPS on the same configured port, without adding another firewall rule.

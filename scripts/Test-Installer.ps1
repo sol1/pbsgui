@@ -5,6 +5,9 @@ $repo=Split-Path $PSScriptRoot -Parent
 $fixture=Join-Path $repo ('artifacts/installer-tests/'+[Guid]::NewGuid().ToString('N'))
 $payload=Join-Path $fixture 'payload'
 New-Item -ItemType Directory -Path $payload -Force | Out-Null
+$originalProgramData=$env:ProgramData
+$env:ProgramData=Join-Path $fixture 'default-program-data'
+try {
 foreach ($name in @('pbsgui-engine.exe','pbsgui.exe','pbsgui-web.exe','pbsgui-config.exe','pbsgui-cli.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1')) { Set-Content -LiteralPath (Join-Path $payload $name) -Value 'fixture' }
 function Assert($Condition,[string]$Message) { if (-not $Condition) { throw $Message } }
 function Expect-Failure([scriptblock]$Action,[string]$Pattern) {
@@ -14,7 +17,7 @@ function New-TestModule {
     Import-Module (Join-Path $repo 'scripts/PBSGui.Installer.psm1') -Force -PassThru
 }
 $passed=0
-foreach ($mode in @('Desktop','Web','Cli','All')) {
+foreach ($mode in @('Service','Desktop','Web','Cli','All')) {
     $module=New-TestModule
     $destination=Join-Path $fixture $mode
     $plan=Get-PBSGuiInstallPlan $payload $destination $mode
@@ -226,3 +229,4 @@ foreach ($scenario in @('legacy-owned','marked-owned','foreign-group','foreign-p
 }
 Remove-Module PBSGui.Installer
 Write-Output "Passed $passed installer scenarios. No machine services or credentials were changed."
+} finally { $env:ProgramData=$originalProgramData }

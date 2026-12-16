@@ -1,6 +1,7 @@
 pub mod config;
 pub mod diagnostics;
 pub mod firewall;
+mod redirect;
 pub mod server;
 #[cfg(windows)]
 mod service;

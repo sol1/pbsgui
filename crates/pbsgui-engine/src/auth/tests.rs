@@ -1,4 +1,25 @@
 use super::*;
+#[test]
+fn service_enrollment_requires_admin_while_config_can_manage_setup_and_readonly_can_view() {
+    let enroll = Request::EnrollBackupService {
+        name: "db01".into(),
+        controller: "proxy:8317".into(),
+        confirmed: true,
+    };
+    let configure = Request::ConfigureBackupService {
+        name: "db01".into(),
+        writer_identities: vec!["DOMAIN\\sql".into()],
+    };
+    let status = Request::GetBackupServiceConfig {
+        name: "db01".into(),
+    };
+    assert!(allowed(UserRole::Admin, &enroll));
+    assert!(!allowed(UserRole::Config, &enroll));
+    assert!(!allowed(UserRole::ReadOnly, &enroll));
+    assert!(allowed(UserRole::Config, &configure));
+    assert!(!allowed(UserRole::ReadOnly, &configure));
+    assert!(allowed(UserRole::ReadOnly, &status));
+}
 use tokio::io::{AsyncBufReadExt, BufReader};
 struct Fixture {
     _dir: tempfile::TempDir,

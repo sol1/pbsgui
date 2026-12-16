@@ -135,6 +135,13 @@ fn run_service_loop() -> anyhow::Result<()> {
             process_id: None,
         })?;
         runtime.block_on(async move {
+            if crate::relay::managed_agent::enabled() {
+                tokio::select! {
+                    result=crate::relay::managed_agent::run()=>result?,
+                    _=shutdown_rx.recv()=>{},
+                }
+                return Ok(());
+            }
             let store = Arc::new(JobStore::load());
             tokio::select! {
                 result = crate::run_engine(store, pbsgui_ipc::DEFAULT_SOCKET) => result?,

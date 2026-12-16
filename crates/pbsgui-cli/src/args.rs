@@ -91,6 +91,11 @@ pub enum Command {
     },
     /// List relay agents and their connection status.
     Relay,
+    /// Manage separately installed SQL-host backup services.
+    Services {
+        #[command(subcommand)]
+        action: Services,
+    },
     /// Manage the Windows backup engine service.
     EngineService {
         #[command(subcommand)]
@@ -105,6 +110,30 @@ pub enum Command {
     Request {
         #[arg(long)]
         file: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Services {
+    List,
+    Setup,
+    /// Generate a private enrollment (requires Admin and explicit --reveal).
+    Enroll {
+        name: String,
+        #[arg(long)]
+        controller: String,
+    },
+    Show {
+        name: String,
+    },
+    Configure {
+        name: String,
+        #[arg(long = "writer", required = true)]
+        writer_identities: Vec<String>,
+    },
+    /// Revoke a registration without uninstalling software or removing staging files.
+    Unlink {
+        name: String,
     },
 }
 

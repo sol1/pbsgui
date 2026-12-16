@@ -5,17 +5,18 @@ This fork adds a standalone web interface, a complete terminal interface and
 repeatable operational validation for headless Windows Server Core use.
 
 **These changes are on [{{branch}}]({{repo}}/tree/{{branch}})** and the fork's
-`main` branch. [Cormier Core 6]({{repo}}/releases/tag/v0.4.0-cormier-core.6)
-adds guided PBS setup, configured-port firewall commands and deployment identity
-in console/web Settings. It includes Core 5's SQL certificate preview/acceptance
-and uniquely versioned installers, and Core 4's browser Settings and HTTP form fixes.
-Core 3's firewall helper, uninstall/full wipe and
-optional WinRM setup remain available. Use a release package or workflow artifact that
-matches the source revision you intend to test.
+`main` branch. [Cormier Core 12]({{repo}}/releases/tag/v0.4.0-cormier-core.12)
+adds a separate SQL-host backup service package, management from PBSGui and
+same-port HTTP-to-HTTPS redirects when TLS is enabled. It includes Core 11's
+firewall ownership protection and the earlier guided PBS setup, local sign-in
+roles, native SQL backup staging and minimum-credential setup tools.
+Use a release package or workflow artifact that matches the source revision you
+intend to test; installers include the full fork version in their filenames.
 
 | Guide | Contents |
 | --- | --- |
 | [Installation choices]({{wiki}}/Installation-Choices) | Original Desktop, Web, CLI or All; graphical, console and unattended installation |
+| [SQL-host backup services]({{wiki}}/Backup-Services) | Separate service-only installation, enrollment, configuration, status and job management |
 | [Security validation]({{wiki}}/Security-Validation) | Source, dependency, workflow and secret scans; remediation of all ten advisory warnings |
 | [Getting started]({{wiki}}/Getting-Started) | Downloads, prerequisites, full or CLI-only installation, first backup and upgrades |
 | [Windows Server Core and web configuration]({{wiki}}/Windows-Server-Core) | Listener, HTTPS certificates, access keys, sessions, firewall and web service commands |

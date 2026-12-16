@@ -55,6 +55,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Prepare a service-only SQL host. Enrollment credentials are read from a file, never arguments.
+    ServiceSetup {
+        #[arg(long)]
+        enrollment: Option<std::path::PathBuf>,
+        #[arg(long)]
+        staging_directory: Option<std::path::PathBuf>,
+        /// Save the approved role/enrollment. Without this, only preflight checks run.
+        #[arg(long)]
+        apply: bool,
+        /// Isolated development/operational instance; never the installed service state.
+        #[arg(long)]
+        data_directory: Option<std::path::PathBuf>,
+    },
+    /// Run the service-only agent in the foreground (diagnostics/operational tests).
+    ServeService {
+        #[arg(long)]
+        data_directory: Option<std::path::PathBuf>,
+    },
     /// Internal stdin/stdout provisioning helper, preserving the invoking OS identity.
     SqlProvision {
         #[arg(long,default_value=pbsgui_ipc::DEFAULT_SOCKET)]
@@ -142,57 +160,31 @@ async fn main() -> anyhow::Result<()> {
             socket,
             data_directory,
         } => {
-            let instance = data_directory
-                .map(validate_instance_directory)
-                .transpose()?;
-            if let Some(path) = &instance {
-                anyhow::ensure!(
-                    path.is_absolute(),
-                    "Foreground data directory must be absolute"
-                );
-                let text = path
-                    .to_str()
-                    .ok_or_else(|| anyhow::anyhow!("Data directory must be UTF-8"))?
-                    .to_string();
-                let namespace = format!(
-                    "pbsgui-instance-{}",
-                    pbsgui_core::accounts::digest(&text.to_ascii_lowercase())
-                );
-                pbsgui_core::set_profile(pbsgui_core::Profile {
-                    config_subdir: Box::leak(text.into_boxed_str()),
-                    keyring_service: Box::leak(namespace.into_boxed_str()),
-                });
-            }
+            let _instance_lock = isolate_instance(data_directory)?;
             config::ensure_dirs()?;
-            let _instance_lock = if let Some(path) = instance {
-                let marker = path.join("foreground-instance.txt");
-                if !marker.exists() {
-                    use std::io::Write;
-                    let mut file = std::fs::OpenOptions::new()
-                        .create_new(true)
-                        .write(true)
-                        .open(marker)?;
-                    file.write_all(b"PBSGui isolated foreground instance v1\n")?;
-                    file.sync_all()?;
-                }
-                let lock = std::fs::OpenOptions::new()
-                    .create(true)
-                    .truncate(false)
-                    .write(true)
-                    .read(true)
-                    .open(path.join("foreground-instance.lock"))?;
-                lock.try_lock().map_err(|_| {
-                    anyhow::anyhow!("This foreground instance directory is already in use")
-                })?;
-                Some(lock)
-            } else {
-                None
-            };
             let store = Arc::new(JobStore::load());
             tracing::info!(socket, "engine serving IPC");
             run_engine(store, &socket).await
         }
         Command::Service { action } => run_service(action),
+        Command::ServiceSetup {
+            enrollment,
+            staging_directory,
+            apply,
+            data_directory,
+        } => {
+            let _instance = isolate_instance(data_directory)?;
+            relay::managed_agent::prepare(
+                enrollment.as_deref(),
+                staging_directory.as_deref(),
+                apply,
+            )
+        }
+        Command::ServeService { data_directory } => {
+            let _instance = isolate_instance(data_directory)?;
+            config::ensure_dirs()?;
+            tokio::select! {r=relay::managed_agent::run()=>r,_=tokio::signal::ctrl_c()=>Ok(())}
+        }
         Command::PortAccess(options) => port_access::execute(options).await,
         Command::Relay { action } => match action {
             RelayAction::Staging { directory, writer } => {
@@ -221,6 +213,46 @@ async fn main() -> anyhow::Result<()> {
 
 // Validate before hardening ACLs: an instance must never adopt a filesystem
 // root, installed-service directory or an unrelated nonempty folder.
+fn isolate_instance(
+    directory: Option<std::path::PathBuf>,
+) -> anyhow::Result<Option<std::fs::File>> {
+    use anyhow::Context;
+    let Some(path) = directory.map(validate_instance_directory).transpose()? else {
+        return Ok(None);
+    };
+    let text = path
+        .to_str()
+        .context("Data directory must be UTF-8")?
+        .to_string();
+    let namespace = format!(
+        "pbsgui-instance-{}",
+        pbsgui_core::accounts::digest(&text.to_ascii_lowercase())
+    );
+    pbsgui_core::set_profile(pbsgui_core::Profile {
+        config_subdir: Box::leak(text.into_boxed_str()),
+        keyring_service: Box::leak(namespace.into_boxed_str()),
+    });
+    config::ensure_dirs()?;
+    let marker = path.join("foreground-instance.txt");
+    if !marker.exists() {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(marker)?;
+        file.write_all(b"PBSGui isolated foreground instance v1\n")?;
+        file.sync_all()?;
+    }
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .read(true)
+        .open(path.join("foreground-instance.lock"))?;
+    lock.try_lock()
+        .map_err(|_| anyhow::anyhow!("This foreground instance directory is already in use"))?;
+    Ok(Some(lock))
+}
 fn validate_instance_directory(path: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
     use anyhow::ensure;
     ensure!(

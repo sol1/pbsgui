@@ -196,6 +196,7 @@ async fn connect_and_serve(
             token: cfg.token.clone(),
             version: option_env!("PBSGUI_BUILD").unwrap_or("dev").to_string(),
             proto: RELAY_PROTO_VERSION,
+            managed: super::managed_agent::enabled(),
         },
     )
     .await?;
@@ -318,6 +319,54 @@ async fn connect_and_serve(
                                 ok: result.is_ok(),
                                 error: result.as_ref().err().map(|e| format!("{e:#}")),
                                 bytes: result.unwrap_or(0),
+                            })
+                            .await;
+                    });
+                }
+                ControlMsg::Manage { session_id, action } => {
+                    if !super::managed_agent::enabled() {
+                        anyhow::bail!("This is not a managed service installation");
+                    }
+                    let cfg = cfg.clone();
+                    let ctl = ctl_tx.clone();
+                    let running = sessions.clone();
+                    let cancellation = CancellationToken::new();
+                    running
+                        .lock()
+                        .unwrap()
+                        .insert(session_id.clone(), cancellation.clone());
+                    tokio::spawn(async move {
+                        let work = async {
+                            let mut stream = dial(&cfg).await?;
+                            write_control(
+                                &mut stream,
+                                &ControlMsg::Hello {
+                                    session_id: session_id.clone(),
+                                    token: cfg.token.clone(),
+                                },
+                            )
+                            .await?;
+                            let result = super::managed_agent::serve(&mut stream, action).await;
+                            if let Err(e) = &result {
+                                let _ = write_control(
+                                    &mut stream,
+                                    &ControlMsg::End {
+                                        ok: false,
+                                        error: Some(format!("{e:#}")),
+                                    },
+                                )
+                                .await;
+                            }
+                            result
+                        };
+                        let result = tokio::select! {r=work=>r,_=cancellation.cancelled()=>Err(anyhow::anyhow!("Service configuration cancelled"))};
+                        running.lock().unwrap().remove(&session_id);
+                        let _ = ctl
+                            .send(ControlMsg::SessionDone {
+                                session_id,
+                                ok: result.is_ok(),
+                                error: result.as_ref().err().map(|e| format!("{e:#}")),
+                                bytes: 0,
                             })
                             .await;
                     });

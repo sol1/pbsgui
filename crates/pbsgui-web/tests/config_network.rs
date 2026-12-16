@@ -300,3 +300,47 @@ fn certificate_import_is_validated_copied_and_does_not_enable_tls() {
     let _machine = start(&path, port);
     success(cli(&path, &["test"]));
 }
+
+#[test]
+fn tls_listener_redirects_plain_http_without_serving_app_or_authentication() {
+    use std::io::{Read, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let (path, port) = fixture(dir.path());
+    success(cli(&path, &["set", "--enforce-tls", "true"]));
+    let host = start(&path, port);
+    for (method, path) in [("GET", "/?tab=settings"), ("POST", "/api/session")] {
+        let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        write!(socket,"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        let mut reply = String::new();
+        socket.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 307"), "{reply}");
+        assert!(
+            reply
+                .to_ascii_lowercase()
+                .contains(&format!("location: https://127.0.0.1:{port}{path}")),
+            "{reply}"
+        );
+        assert!(!reply.to_ascii_lowercase().contains("set-cookie:"));
+        assert!(!reply.contains("<!DOCTYPE") && !reply.contains("engine_token"));
+    }
+    success(cli(&path, &["test"])); // HTTPS still works on this same port.
+    drop(host);
+    success(cli(&path, &["set", "--enforce-tls", "false"]));
+    let _host = start(&path, port);
+    let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    write!(
+        socket,
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut reply = String::new();
+    socket.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    assert!(!reply.to_ascii_lowercase().contains("location: https://"));
+}

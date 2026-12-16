@@ -13,7 +13,8 @@
     <div id="sqln-fields" class="hidden">
       <label>SQL-visible staging folder<input id="sqln-sqlpath" placeholder="\\\\DB01\\PBSGuiSqlStaging$"></label>
       <label>Engine-readable local folder<input id="sqln-readpath" placeholder="C:\\PBSGuiSqlStaging"></label>
-      <label>SQL service identities allowed to write (one per line)<textarea id="sqln-writers" placeholder="DOMAIN\\DB02$"></textarea></label>
+      <label>Windows accounts allowed to write staging files (one per line)<textarea id="sqln-writers" placeholder="DOMAIN\\SqlServiceAccount"></textarea></label>
+      <p>Use the Windows account running the SQL Database Engine service, not the SQL backup login. For remote UNC access, virtual service accounts use DOMAIN\\HOSTNAME$. Managed service accounts can be selected in Backup Services.</p>
       <p>Remote virtual service accounts use the SQL host computer account on the share. Use the actual domain SQL service account when one is configured.</p>
       <label>Backup databases (one per line)<textarea id="sqln-databases"></textarea></label>
       <label><input id="sqln-log" type="checkbox"> Grant transaction-log backup capability</label>
@@ -135,5 +136,14 @@
     $("sqln-writers").value=(stage?.writer_identities||[]).join("\n");$("sqln-databases").value=(stage?.databases||[]).join("\n");
     $("sqln-log").checked=!!stage?.log_backups;$("sqln-follow").checked=stage?.follow_primary??true;
     replicas=structuredClone(connection?.replicas||[]);renderReplicas();output("");$("sqln-dbchoices").replaceChildren();
+    if(!stage&&connection?.relay_agent){const opened=revision;
+      invoke("get_backup_service_config",{name:connection.relay_agent}).then(setup=>{
+        if(revision!==opened||$("sqln-sqlpath").value||$("sqln-readpath").value)return;
+        $("sqln-enabled").checked=true;$("sqln-fields").classList.remove("hidden");
+        $("sqln-sqlpath").value=setup.staging_root;$("sqln-readpath").value=setup.staging_root;
+        $("sqln-writers").value=(setup.writer_identities||[]).join("\n");
+        output("Using the approved SQL-host service staging folder. Select databases below. Existing agent-free/UNC settings are never overwritten.");
+      }).catch(()=>{});
+    }
   }};
 })();

@@ -227,19 +227,21 @@ function isBrowsable(job) {
 }
 
 function showView(which) {
-  if (["jobs", "browse", "sql", "pbs", "notify", "settings"].includes(which) && location.hash !== `#${which}`) {
+  if (["jobs", "browse", "sql", "services", "pbs", "notify", "settings"].includes(which) && location.hash !== `#${which}`) {
     history.pushState(null, "", `#${which}`);
   }
   el("jobs-view").classList.toggle("hidden", which !== "jobs");
   el("editor").classList.toggle("hidden", which !== "editor");
   el("browse-view").classList.toggle("hidden", which !== "browse");
   el("sql-view").classList.toggle("hidden", which !== "sql");
+  el("services-view").classList.toggle("hidden", which !== "services");
   el("pbs-view").classList.toggle("hidden", which !== "pbs");
   el("notify-view").classList.toggle("hidden", which !== "notify");
   el("settings-view").classList.toggle("hidden", which !== "settings");
   el("tab-jobs").classList.toggle("active", which === "jobs" || which === "editor");
   el("tab-browse").classList.toggle("active", which === "browse");
   el("tab-sql").classList.toggle("active", which === "sql");
+  el("tab-services").classList.toggle("active", which === "services");
   el("tab-pbs").classList.toggle("active", which === "pbs");
   el("tab-notify").classList.toggle("active", which === "notify");
   el("tab-settings").classList.toggle("active", which === "settings");
@@ -2005,19 +2007,10 @@ async function loadSqlConnections() {
     actions.className = "job-actions";
     actions.append(
       mkbtn("Edit", "", () => openSqlConnForm(conn)),
-      // Bind the connection's VDI byte stream to a relay agent on the SQL
-      // host (this machine then acts as the proxy and carries the backup
-      // CPU). Empty input unbinds; T-SQL always goes direct.
-      mkbtn("Relay", "", async () => {
-        const current = conn.relay_agent || "";
-        const answer = prompt(
-          `Relay agent for "${conn.name}" (the name from 'pbsgui-engine relay add-agent' ` +
-            "on this machine; leave empty for a local instance with no relay):",
-          current
-        );
-        if (answer === null) return;
-        const relay_agent = answer.trim() || null;
+      mkbtn("Backup service", "", async () => {
         try {
+          const relay_agent=await window.BackupServices.choose(conn.relay_agent);
+          if(relay_agent===undefined)return;
           await invoke("save_sql_connection", {
             connection: { ...conn, relay_agent },
             secret: null,
@@ -2873,6 +2866,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     loadSqlConnections();
     loadRelayAgents();
   };
+  el("tab-services").onclick = () => { showView("services"); window.BackupServices.load(); };
   el("tab-pbs").onclick = () => {
     showView("pbs");
     loadPbsServers();

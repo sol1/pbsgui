@@ -1173,7 +1173,7 @@ fn destination_credentials() -> anyhow::Result<Option<DestCredentials>> {
 pub(crate) async fn menu(client: &Client) -> anyhow::Result<()> {
     println!("PBSGui terminal interface\nEngine socket: {}\nAll paths refer to this server. Windows engine access requires an elevated console.\nEnter :back in a non-secret field to cancel a form.", safe(&client.socket));
     loop {
-        println!("\n1 Status / running jobs\n2 Jobs\n3 PBS connections\n4 SQL connections and discovery\n5 Browse and restore\n6 Encryption keys\n7 Notifications\n8 Metrics\n9 Relay agents\n10 Web interface configuration\n11 Backup engine service\n12 Advanced JSON request\n0 Exit");
+        println!("\n1 Status / running jobs\n2 Jobs\n3 PBS connections\n4 SQL connections and discovery\n5 Browse and restore\n6 Encryption keys\n7 Notifications\n8 Metrics\n9 Backup services\n10 Web interface configuration\n11 Backup engine service\n12 Advanced JSON request\n0 Exit");
         let choice = ask("Choice", "0")?;
         if choice == "0" {
             return Ok(());
@@ -1200,7 +1200,7 @@ pub(crate) async fn menu(client: &Client) -> anyhow::Result<()> {
                     println!("1 Show  2 Configure  0 Back");
                     match ask("Metrics action", "0")?.as_str() { "1" => { client.execute(Request::GetMetrics).await?; }, "2" => metrics(client).await?, "0" => {}, _ => bail!("choose a listed action") }
                 }
-                "9" => { client.execute(Request::ListRelayAgents).await?; }
+                "9" => backup_services_menu(client).await?,
                 "10" => sibling("pbsgui-config", vec![])?,
                 "11" => {
                     use crate::args::ServiceAction;
@@ -1445,6 +1445,61 @@ async fn keys_menu(client: &Client) -> anyhow::Result<()> {
             }
         }
         _ => bail!("choose a listed action"),
+    }
+    Ok(())
+}
+
+async fn backup_services_menu(client: &Client) -> anyhow::Result<()> {
+    println!("1 List/status  2 Controller setup  3 View SQL-host setup  4 Configure SQL writers  5 Enroll service  6 Unlink registration  0 Back");
+    match ask("Backup services", "0")?.as_str() {
+        "0" => {}
+        "1" => {
+            client.execute(Request::ListRelayAgents).await?;
+        }
+        "2" => {
+            client.execute(Request::GetBackupServiceSetup).await?;
+        }
+        "3" => {
+            client
+                .execute(Request::GetBackupServiceConfig {
+                    name: required("Service name", "")?,
+                })
+                .await?;
+        }
+        "4" => {
+            let name = required("Service name", "")?;
+            client
+                .execute(Request::GetBackupServiceConfig { name: name.clone() })
+                .await?;
+            let writer_identities=required("Select discovered SQL service accounts (separate multiple accounts with semicolons)","")?.split(';').map(|v|v.trim().to_string()).filter(|v|!v.is_empty()).collect();
+            if confirm("Save access for these SQL Database Engine service accounts?")? {
+                client
+                    .execute(Request::ConfigureBackupService {
+                        name,
+                        writer_identities,
+                    })
+                    .await?;
+            }
+        }
+        "5" => {
+            if !client.reveal {
+                bail!("Run pbsgui-cli --reveal for explicit private enrollment output, or download the enrollment file from the web/desktop Backup Services page");
+            }
+            let name = required("Unique SQL-host service name", "")?;
+            let controller = required("Controller reachable hostname:port", "")?;
+            if confirm("Create and display this private enrollment? Save only view.enrollment to the SQL-host enrollment file")?{client.execute(Request::EnrollBackupService{name,controller,confirmed:true}).await?;}
+        }
+        "6" => {
+            let name = required("Service to unlink", "")?;
+            if confirm(
+                "Revoke this registration only? Remote software/staged backups are preserved",
+            )? {
+                client
+                    .execute(Request::RemoveBackupService { name })
+                    .await?;
+            }
+        }
+        _ => bail!("Choose a listed service action"),
     }
     Ok(())
 }

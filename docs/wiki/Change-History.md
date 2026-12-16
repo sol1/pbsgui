@@ -3,6 +3,13 @@
 These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
 This page describes implementation and test evidence, not a production deployment.
 
+Core 12 adds a separate SQL-host service installer/ZIP and a Backup Services
+management page. Agents connect outbound with pinned TLS and per-device
+credentials, without a local UI, application IPC listener or scheduler.
+Setup/configuration/status and backup jobs are managed from PBSGui, with matching
+CLI commands. Remote restart/upgrade/uninstall are outside this version's scope.
+TLS-enabled web ports redirect plain HTTP to HTTPS on that same port.
+
 Core 11 restricts firewall cleanup to explicitly owned local rules. Display names
 and shared ports are never enough to select a rule. Older installer rules require
 the recorded creation flag and exact application path. Upgrade refuses foreign

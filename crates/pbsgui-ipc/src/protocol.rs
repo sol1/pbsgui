@@ -333,6 +333,8 @@ pub struct RelayAgentInfo {
     pub host: Option<String>,
     /// The agent's build string (only while connected).
     pub version: Option<String>,
+    #[serde(default)]
+    pub managed: bool,
 }
 
 /// A file inside a snapshot's archive.
@@ -936,6 +938,22 @@ pub enum Request {
     /// whether each is currently connected. Empty when this install is not a
     /// relay proxy.
     ListRelayAgents,
+    GetBackupServiceSetup,
+    EnrollBackupService {
+        name: String,
+        controller: String,
+        confirmed: bool,
+    },
+    RemoveBackupService {
+        name: String,
+    },
+    GetBackupServiceConfig {
+        name: String,
+    },
+    ConfigureBackupService {
+        name: String,
+        writer_identities: Vec<String>,
+    },
 }
 
 /// A message from the engine to the GUI.
@@ -1047,6 +1065,9 @@ pub enum Reply {
     RelayAgents {
         agents: Vec<RelayAgentInfo>,
     },
+    BackupServiceManagement {
+        view: serde_json::Value,
+    },
     /// Reply to [`Request::ListRunning`].
     Running {
         jobs: Vec<RunningJob>,
@@ -1107,6 +1128,7 @@ impl Reply {
                 | Reply::Notifications { .. }
                 | Reply::Metrics { .. }
                 | Reply::RelayAgents { .. }
+                | Reply::BackupServiceManagement { .. }
                 | Reply::Running { .. }
                 | Reply::Finished { .. }
                 | Reply::Error { .. }

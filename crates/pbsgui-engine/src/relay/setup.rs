@@ -61,21 +61,21 @@ fn default_port() -> u16 {
     DEFAULT_RELAY_PORT
 }
 
-fn agent_file_path() -> PathBuf {
+pub(super) fn agent_file_path() -> PathBuf {
     config::config_dir().join("relay.json")
 }
-fn server_file_path() -> PathBuf {
+pub(super) fn server_file_path() -> PathBuf {
     config::config_dir().join("relay-server.json")
 }
 /// Where the proxy's relay certificate and key live.
-fn tls_dir() -> PathBuf {
+pub(super) fn tls_dir() -> PathBuf {
     config::config_dir().join("relay")
 }
 
 /// The credential-store key for the agent's token toward its proxy.
-const AGENT_TOKEN_KEY: &str = "relay:proxy";
+pub(super) const AGENT_TOKEN_KEY: &str = "relay:proxy";
 /// The credential-store key for a configured agent's token on the proxy.
-fn agent_token_key(name: &str) -> String {
+pub(super) fn agent_token_key(name: &str) -> String {
     format!("relayagent:{name}")
 }
 
@@ -140,7 +140,7 @@ pub async fn start() {
     }
 }
 
-async fn start_server(file: &ServerFile) -> anyhow::Result<()> {
+pub(super) async fn start_server(file: &ServerFile) -> anyhow::Result<()> {
     let tls = super::tls::server_tls(&tls_dir())?;
     let mut agents = Vec::new();
     for name in &file.agents {
@@ -241,6 +241,7 @@ pub fn agent_infos() -> Vec<pbsgui_ipc::RelayAgentInfo> {
                 host: live.map(|a| a.host.clone()),
                 version: live.map(|a| a.version.clone()),
                 name,
+                managed: live.is_some_and(|a| a.managed),
             }
         })
         .collect()

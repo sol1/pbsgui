@@ -216,6 +216,17 @@ async fn demo_handler(request: Request, mut responder: Responder) {
         Request::ListRelayAgents => {
             let _ = responder.send(&Reply::RelayAgents { agents: vec![] }).await;
         }
+        Request::GetBackupServiceSetup
+        | Request::EnrollBackupService { .. }
+        | Request::RemoveBackupService { .. }
+        | Request::GetBackupServiceConfig { .. }
+        | Request::ConfigureBackupService { .. } => {
+            let _ = responder
+                .send(&Reply::BackupServiceManagement {
+                    view: serde_json::json!({}),
+                })
+                .await;
+        }
     }
 }
 

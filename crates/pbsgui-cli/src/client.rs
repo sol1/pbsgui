@@ -24,6 +24,12 @@ pub fn output(reply: &Reply, json: bool, reveal: bool, writer: &mut impl Write) 
     if matches!(reply, Reply::AuthSession { .. }) {
         value["token"] = "<redacted>".into();
     }
+    if !reveal
+        && matches!(reply, Reply::BackupServiceManagement { .. })
+        && value["view"]["enrollment"].is_object()
+    {
+        value["view"]["enrollment"]["token"] = "<redacted>".into();
+    }
     if !reveal && matches!(reply, Reply::EncryptionKey { info: Some(info) } if !info.key.is_empty())
     {
         value["info"]["key"] = "<redacted>".into();
