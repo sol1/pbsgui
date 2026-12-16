@@ -10,7 +10,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tower::ServiceExt;
 
 fn configuration() -> (Config, String) {
-    let mut config = Config::default();
+    let mut config = Config {
+        public_url: "http://127.0.0.1:8079".into(),
+        restrict_public_url: true,
+        ..Config::default()
+    };
     let key = config.rotate_key();
     (config, key)
 }
@@ -208,6 +212,7 @@ async fn invalid_passwords_are_rate_limited_and_request_schema_is_validated() {
 async fn https_uses_secure_cookies_and_a_restart_revokes_existing_sessions() {
     let (mut config, key) = configuration();
     config.certificate = Some("cert.pem".into());
+    config.enforce_tls = true;
     config.private_key = Some("key.pem".into());
     config.public_url = "https://127.0.0.1:8079".into();
     let app = router(config.clone());
@@ -228,6 +233,63 @@ async fn https_uses_secure_cookies_and_a_restart_revokes_existing_sessions() {
         .insert("origin", "https://127.0.0.1:8079".parse().unwrap());
     assert_eq!(
         restarted.oneshot(r).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn default_accepts_any_hostname_and_origin_but_still_requires_credentials_and_client_header()
+{
+    let mut config = Config::default();
+    let key = config.rotate_key();
+    config.public_url = "an unused hint, not a restriction".into();
+    let app = router(config);
+    for (host, origin) in [
+        ("server-a:8079", "http://server-a:8079"),
+        ("192.0.2.4:8079", "https://another-name.example"),
+        ("alias.internal:8079", "null"),
+    ] {
+        let mut login_request = request("POST", "/api/session", None, json!({"key":key}));
+        login_request
+            .headers_mut()
+            .insert("host", host.parse().unwrap());
+        login_request
+            .headers_mut()
+            .insert("origin", origin.parse().unwrap());
+        let response = app.clone().oneshot(login_request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let cookie = response.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        let mut info = request("GET", "/api/info", Some(cookie), Value::Null);
+        info.headers_mut()
+            .insert("host", "different-name:8079".parse().unwrap());
+        info.headers_mut().remove("origin");
+        assert_eq!(
+            app.clone().oneshot(info).await.unwrap().status(),
+            StatusCode::OK
+        );
+    }
+    let mut no_origin = request("POST", "/api/session", None, json!({"key":key}));
+    no_origin.headers_mut().remove("origin");
+    assert_eq!(
+        app.clone().oneshot(no_origin).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let mut form = request("POST", "/api/session", None, json!({"key":key}));
+    form.headers_mut().remove("x-pbsgui-client");
+    assert_eq!(
+        app.clone().oneshot(form).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.oneshot(request("GET", "/api/info", None, Value::Null))
+            .await
+            .unwrap()
+            .status(),
         StatusCode::UNAUTHORIZED
     );
 }

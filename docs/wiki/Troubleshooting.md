@@ -20,17 +20,21 @@ does not restart the engine.
 
 ## Remote browser access fails
 
-- The default `127.0.0.1:8079` listener is server-local. Configure a remote binding
-  and HTTPS before using a workstation browser.
-- The public URL must be an origin without a path/trailing slash and must use the
-  listener's port. The hostname must match DNS and the TLS certificate.
-- Supply both PEM certificate and private-key paths. SYSTEM needs access to the
-  private key, which should be readable only by SYSTEM/Administrators.
+- New installations listen on `0.0.0.0:8079` with HTTP allowed. Existing listener
+  bindings are preserved on upgrade; inspect them using `pbsgui-config show`.
+- `pbsgui-config set --enforce-tls true` enables HTTPS with an automatic machine
+  identity. Browser trust warnings are expected until it is trusted or replaced.
+- Install a replacement separately with `certificate install --certificate FILE
+  --private-key FILE`. This does not change the TLS enforcement setting.
 - The installer creates a scoped firewall rule only when selected. Its default
   covers Domain/Private networks and the local subnet. Review the administration
   subnet and configured port if a workstation cannot connect.
-- The host validates both HTTP/1 Host and HTTP/2 authority, plus request Origin.
-  Use the configured URL directly. Forwarded-header/reverse-proxy trust is not configured.
+- Host/Origin restrictions are off by default. If explicitly enabled with
+  `--restrict-public-url true`, use the configured origin and matching port/scheme.
+- Run `pbsgui-config test --json` for TCP, HTTP/TLS and readiness checks;
+  `test --preflight` checks bind availability before startup. Local checks cannot
+  prove inbound firewall reachability: use `Test-NetConnection SERVER -Port 8079`
+  from another machine.
 
 Use the exact commands in [web configuration]({{wiki}}/Windows-Server-Core).
 

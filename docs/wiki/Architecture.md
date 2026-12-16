@@ -20,7 +20,7 @@ flowchart LR
 | --- | --- |
 | Engine | Backup/restore execution, scheduling, PBS protocol, SQL/VSS, connection secrets and durable job state |
 | Web host | Embedded HTML/JS/CSS, session authentication, origin/authority validation and bounded streamed engine replies |
-| Web configuration console | Listener address, public URL, PEM files, session lifetime, key rotation and web service management |
+| Web configuration console | Listener, optional TLS/URL filtering, machine/replacement certificates, port diagnostics, sessions, keys and services |
 | Full CLI | Guided configuration and scriptable backup/restore administration directly over IPC |
 | Optional desktop client | Original Tauri shell using the same frontend and engine |
 

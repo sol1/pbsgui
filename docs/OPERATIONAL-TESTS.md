@@ -111,7 +111,7 @@ web login session, which is signed out afterward.
 | READ-06 | Optional deployed web readiness and authenticated API succeed using normal certificate verification |
 
 For READ-06 add `-WebUrl https://backup.lab.example:8079 -WebAccessKeyFile C:\Private\web-access-key.txt`.
-Remote web targets require HTTPS; only loopback may use HTTP. No certificate-validation
+Remote web targets may use HTTP or HTTPS according to the configured enforcement mode. HTTPS still uses normal client certificate validation; no certificate-validation
 bypass is used for deployed targets. Run installed engine checks elevated on Windows.
 
 ### Live file backup and restore

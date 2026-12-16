@@ -155,7 +155,7 @@ $passed++
 $firewallInstall=Join-Path $fixture 'firewall-install'
 $firewallData=Join-Path $fixture 'firewall-data'
 New-Item -ItemType Directory -Force -Path $firewallInstall,(Join-Path $firewallData 'pbsgui') | Out-Null
-Set-Content (Join-Path $firewallData 'pbsgui/web.json') '{"enabled":true,"public_url":"https://backup.example:9443"}'
+Set-Content (Join-Path $firewallData 'pbsgui/web.json') '{"enabled":true,"listen":"[::]:9443","public_url":"unused hint"}'
 & $module {
     function script:Get-NetFirewallRule { param($Name,$ErrorAction); return $null }
     function script:New-NetFirewallRule {
@@ -172,7 +172,7 @@ try {
     & $module { param($directory); Enable-PBSGuiFirewall $directory } $firewallInstall
     $options=Get-Content (Join-Path $firewallInstall 'install-options.json') -Raw | ConvertFrom-Json
     Assert $options.firewall_created 'Firewall ownership was not recorded for uninstall.'
-    Set-Content (Join-Path $firewallData 'pbsgui/web.json') '{"enabled":false,"public_url":"https://backup.example:9443"}'
+    Set-Content (Join-Path $firewallData 'pbsgui/web.json') '{"enabled":false,"listen":"0.0.0.0:9443","public_url":""}'
     & $module { param($directory); Enable-PBSGuiFirewall $directory; if ($script:firewallCalls -ne 1) { throw 'Disabled web listener opened a port.' } } $firewallInstall
 } finally { $env:ProgramData=$savedData }
 $passed++

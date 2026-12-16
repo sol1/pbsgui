@@ -105,7 +105,8 @@ function Enable-PBSGuiFirewall {
     param([string]$Directory,[string]$RemoteAddress='LocalSubnet')
     $config=Get-Content -LiteralPath (Join-Path $env:ProgramData 'pbsgui/web.json') -Raw | ConvertFrom-Json
     if (-not $config.enabled) { Write-Host 'Firewall unchanged because the web listener is disabled.'; return }
-    $port=([uri]$config.public_url).Port
+    if ($config.listen -notmatch ':(\d+)$') { throw 'Invalid configured web listener.' }
+    $port=[int]$Matches[1]
     if ($port -lt 1 -or $port -gt 65535) { throw 'Invalid configured web port.' }
     $rule=Get-NetFirewallRule -Name 'PBSGui-Web' -ErrorAction SilentlyContinue
     $options=Read-PBSGuiInstallOptions $Directory

@@ -25,8 +25,11 @@ The Web selection installs binaries into `C:\Program Files\PBSGui`, registers th
 backup engine and the new `pbsgui-web` service, and starts them. On first install,
 the console configuration menu opens. Record the administrator access key shown
 once, configure the listener, and exit the menu to finish installation. The
-initial listener is `http://127.0.0.1:8079`, accessible only on the server.
-Configure HTTPS and a remote listener for administration from a workstation.
+initial listener is `0.0.0.0:8079`, with HTTP and TLS enforcement **off**.
+Open `http://SERVER-IP:8079` from a workstation when the firewall permits it.
+Any valid hostname/IP and request Origin are accepted by default; a public URL
+is an optional hint. Administrator sign-in is still required. Existing listener
+addresses are preserved on upgrade; set `--listen 0.0.0.0:8079` to change one.
 
 For full backup management from a terminal, launch `pbsgui-cli.exe`. It provides
 guided menus and scriptable commands without the web listener. To install only the
@@ -49,9 +52,11 @@ optional. `-AddToPath -OpenFirewall` supplies the choices for unattended setup.
 & 'C:\Program Files\PBSGui\pbsgui-config.exe'
 ```
 
-The menu shows settings; edits listen IP/port, browser URL, PEM certificate/key,
-session timeout and engine socket; rotates the access key; enables/disables the
-web interface; and installs, starts, stops, restarts, inspects or removes its service.
+The menu edits listener IP/port, optional browser URL, TLS enforcement, optional
+URL restrictions, session timeout and engine socket. Separate entries install a
+certificate, select the automatic machine identity and show its fingerprint.
+It also tests the running listener or preflight port availability, rotates the
+access key and manages the Windows web service.
 Settings are stored in `%ProgramData%\pbsgui\web.json`, protected by the existing
 SYSTEM/Administrators directory ACL. Run the console elevated. Only a SHA-256
 digest of the generated 256-bit access key is stored. `show` never prints that
@@ -66,31 +71,91 @@ For scripted administration:
 
 ```powershell
 cd 'C:\Program Files\PBSGui'
-.\pbsgui-config.exe reset-key
-.\pbsgui-config.exe set --listen 0.0.0.0:8079 --public-url https://backup.example.internal:8079 --certificate C:\Certificates\backup.pem --private-key C:\Certificates\backup-key.pem --session-minutes 30
+.\pbsgui-config.exe set --listen 0.0.0.0:8079 --enforce-tls false
 .\pbsgui-config.exe service restart
 .\pbsgui-config.exe show
-.\pbsgui-config.exe service status
+.\pbsgui-config.exe test --json
 ```
 
-The browser URL must match the certificate's hostname, include the listener's port,
-and have no path or trailing slash. Remote listeners require HTTPS. Configure DNS
-to point that hostname at this server, and use a certificate trusted by the client.
-Only that exact Host and Origin are accepted. No reverse proxy or forwarded-header
-trust is configured. The installer can create a scoped firewall rule when you
-approve its firewall question. Otherwise, add a Windows Firewall rule restricted
-to your administration subnet, for example:
+HTTP sends web credentials and administration traffic without transport encryption.
+To switch to HTTPS, no certificate installation is required first:
+
+```powershell
+.\pbsgui-config.exe set --enforce-tls true
+.\pbsgui-config.exe service restart
+.\pbsgui-config.exe certificate show
+```
+
+HTTPS automatically generates a persistent self-signed machine certificate under
+`%ProgramData%\pbsgui\web-tls` on first startup. This is an application-owned
+machine identity, not an automatically selected Windows certificate-store entry.
+Its private key inherits the protected machine configuration ACL; Unix development
+builds use a private directory and key permissions. It is reused across restarts.
+Browsers can show a trust warning until this identity is trusted or replaced.
+TLS on serves HTTPS only on the configured port; TLS off serves HTTP only, even
+when a replacement certificate has already been installed.
+
+Certificate installation is a separate step. The PEM pair is validated (including
+key matching), copied into protected configuration storage, then selected atomically:
+
+```powershell
+.\pbsgui-config.exe certificate install --certificate C:\Certificates\backup.pem --private-key C:\Certificates\backup-key.pem
+.\pbsgui-config.exe service restart
+# To return to the machine identity:
+.\pbsgui-config.exe certificate machine
+```
+
+Installing or changing a certificate does not turn TLS on or off. Old HTTPS
+configurations remain HTTPS on upgrade; explicitly setting enforcement off is
+honored even with a certificate installed. Use a hostname-matching certificate
+trusted by the browser when you want browser access without trust warnings.
+
+Optional URL filtering can be enabled explicitly. Only in this mode must the URL
+be an origin without a trailing slash, have the listener's port and match its
+HTTP/HTTPS mode; Host/HTTP2 authority and Origin are then checked against it:
+
+```powershell
+.\pbsgui-config.exe set --public-url https://backup.example.internal:8079 --restrict-public-url true
+.\pbsgui-config.exe set --restrict-public-url false
+```
+
+Without URL filtering, arbitrary Host/Origin values and absent Origin headers
+are accepted. Authentication, same-site cookies, request schema validation and
+the application header on state-changing requests still apply. Browser CORS
+permissions are not opened to unrelated sites.
+
+The installer can create a scoped firewall rule when you approve its question.
+It uses the listener's actual port, independently of the optional browser URL.
+Otherwise add a rule restricted to your administration subnet, for example:
 
 ```powershell
 New-NetFirewallRule -DisplayName 'PBSGui web management' -Direction Inbound -Protocol TCP -LocalPort 8079 -RemoteAddress 192.168.10.0/24 -Profile Domain,Private -Action Allow
 ```
 
-Open `https://backup.example.internal:8079` from the workstation and sign in with
-the generated access key. Browser sessions use HttpOnly, SameSite=Strict cookies
+Open `http://SERVER-IP:8079` or `https://SERVER-IP:8079` according to the configured
+TLS mode and sign in with the generated access key. Browser sessions use HttpOnly, SameSite=Strict cookies
 (Secure under HTTPS), expire after the configured interval, and are lost on restart.
 Sign-in is limited to ten attempts per minute across the host. The access key grants
 full backup administrator access, including restores and encryption key export;
 there are no individual user accounts or per-user roles in this fork.
+
+### Configuration and network diagnostics
+
+```powershell
+.\pbsgui-config.exe test --preflight       # Validate configuration/certificates and check bind availability before start
+.\pbsgui-config.exe test                   # TCP reachability, PBSGui health and configured HTTP/TLS transport
+.\pbsgui-config.exe test --require-engine  # Also require engine readiness
+.\pbsgui-config.exe test --host SERVER-IP --timeout-seconds 3 --json
+```
+
+The test exits nonzero on a required failure. It distinguishes a closed port,
+occupied bind address, listening non-PBSGui service, transport mismatch and wrong
+TLS certificate. HTTPS diagnostics pin the selected local certificate and verify
+handshake signatures, so the machine certificate needs no CA or hostname match.
+Diagnostics do not install certificates or modify firewall rules. Engine readiness
+is a warning unless `--require-engine` is given. A local success does not prove
+inbound firewall/routing access: run `Test-NetConnection SERVER-IP -Port 8079`
+from another Windows machine to check that path.
 
 ## Browser operations
 

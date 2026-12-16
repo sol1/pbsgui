@@ -13,8 +13,12 @@ use sha2::{Digest, Sha256};
 pub struct Config {
     pub enabled: bool,
     pub listen: SocketAddr,
-    /// Exact browser origin, also used to reject DNS rebinding and CSRF.
+    /// Optional browser URL hint; enforced only when restrict_public_url is set.
     pub public_url: String,
+    #[serde(default)]
+    pub enforce_tls: bool,
+    #[serde(default)]
+    pub restrict_public_url: bool,
     pub certificate: Option<PathBuf>,
     pub private_key: Option<PathBuf>,
     pub access_key_hash: String,
@@ -26,8 +30,10 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: true,
-            listen: "127.0.0.1:8079".parse().unwrap(),
-            public_url: "http://127.0.0.1:8079".into(),
+            listen: "0.0.0.0:8079".parse().unwrap(),
+            public_url: String::new(),
+            enforce_tls: false,
+            restrict_public_url: false,
             certificate: None,
             private_key: None,
             access_key_hash: String::new(),
@@ -39,27 +45,28 @@ impl Default for Config {
 
 impl Config {
     pub fn validate(&self) -> anyhow::Result<()> {
-        let url = url::Url::parse(&self.public_url).context("invalid public URL")?;
-        let tls = self.certificate.is_some() && self.private_key.is_some();
         if self.certificate.is_some() != self.private_key.is_some() {
             bail!("both a PEM certificate and private key are required for TLS");
         }
-        if !self.listen.ip().is_loopback() && !tls {
-            bail!("remote access requires TLS; configure a certificate and private key");
+        if self.listen.port() == 0 {
+            bail!("listener port must be between 1 and 65535");
         }
-        if url.scheme() != if tls { "https" } else { "http" }
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.path() != "/"
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || self.public_url != url.origin().ascii_serialization()
-        {
-            bail!("public URL must be an origin, such as https://backup.example:8079 (no trailing slash)");
-        }
-        if self.listen.port() == 0 || url.port_or_known_default() != Some(self.listen.port()) {
-            bail!("public URL port must match the listener port");
+        if self.restrict_public_url {
+            let url = url::Url::parse(&self.public_url).context("invalid public URL")?;
+            if url.scheme() != if self.enforce_tls { "https" } else { "http" }
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.path() != "/"
+                || url.query().is_some()
+                || url.fragment().is_some()
+                || self.public_url != url.origin().ascii_serialization()
+            {
+                bail!("public URL must be an origin, such as https://backup.example:8079 (no trailing slash)");
+            }
+            if url.port_or_known_default() != Some(self.listen.port()) {
+                bail!("public URL port must match the listener port");
+            }
         }
         if self.access_key_hash.len() != 64
             || !self.access_key_hash.bytes().all(|b| b.is_ascii_hexdigit())
@@ -78,7 +85,16 @@ impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let data = std::fs::read(path)
             .with_context(|| format!("read {}; run pbsgui-config first", path.display()))?;
-        let config: Self = serde_json::from_slice(&data).context("invalid web configuration")?;
+        let value: serde_json::Value =
+            serde_json::from_slice(&data).context("invalid web configuration")?;
+        let legacy_tls = value.get("enforce_tls").is_none();
+        let mut config: Self =
+            serde_json::from_value(value).context("invalid web configuration")?;
+        // Preserve an existing HTTPS listener during upgrade. New installations
+        // and configurations with an explicit false value default to HTTP.
+        if legacy_tls {
+            config.enforce_tls = config.certificate.is_some() && config.private_key.is_some();
+        }
         config.validate()?;
         Ok(config)
     }
@@ -130,15 +146,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_unsecured_remote_listener_and_invalid_origins() {
+    fn remote_http_and_arbitrary_url_hints_are_allowed_by_default() {
         let mut c = Config::default();
         c.rotate_key();
         assert!(c.validate().is_ok());
         c.listen = "0.0.0.0:8079".parse().unwrap();
-        assert!(c.validate().is_err());
+        assert!(c.validate().is_ok());
+        c.public_url = "optional display hint".into();
+        assert!(c.validate().is_ok());
+        c.enforce_tls = true;
+        assert!(
+            c.validate().is_ok(),
+            "machine certificate needs no configured PEM files"
+        );
         c.certificate = Some("cert.pem".into());
         c.private_key = Some("key.pem".into());
         c.public_url = "https://backup.example:8079".into();
+        c.restrict_public_url = true;
         assert!(c.validate().is_ok());
         for bad in [
             "https://backup.example:8079/",
@@ -150,6 +174,28 @@ mod tests {
             c.public_url = bad.into();
             assert!(c.validate().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn old_https_settings_migrate_without_silently_changing_transport() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("web.json");
+        let mut config = Config::default();
+        config.rotate_key();
+        config.certificate = Some("cert.pem".into());
+        config.private_key = Some("key.pem".into());
+        let mut value = serde_json::to_value(&config).unwrap();
+        value.as_object_mut().unwrap().remove("enforce_tls");
+        value.as_object_mut().unwrap().remove("restrict_public_url");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let migrated = Config::load(&path).unwrap();
+        assert!(migrated.enforce_tls);
+        assert!(!migrated.restrict_public_url);
+        config.save(&path).unwrap();
+        assert!(
+            !Config::load(&path).unwrap().enforce_tls,
+            "an explicitly disabled mode must stay off even with an installed certificate"
+        );
     }
 
     #[test]

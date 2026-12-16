@@ -1,64 +1,42 @@
-pbsgui backs up Windows files and Microsoft SQL Server to a Proxmox Backup Server
-(PBS), with browse and point-in-time restore.
+# PBSGui Cormier Core 0.4.0-cormier-core.2
 
-## Testing release
+This fork prerelease adds configurable web transport, automatic machine certificates and network diagnostics to the original desktop, web and full CLI interfaces.
 
-This is a **pre-release for testing** and has not yet been validated end to end on
-real hardware. If you want the last tested, stable build, use **v0.2.0**:
-https://github.com/sol1/pbsgui/releases/tag/v0.2.0
+## Changes in cormier-core.2
 
-Please try this build in a non-production environment and report what you find.
+- TLS enforcement is an on/off setting in pbsgui-config and defaults off. New installations listen on all IPv4 interfaces at port 8079, using HTTP.
+- Host and Origin restrictions are off by default. The public URL is an optional hint; IP addresses, aliases and other origins work without URL setup. Administrator sign-in remains required.
+- Enabling TLS automatically creates and reuses a self-signed machine identity in the protected configuration directory. A CA-issued or hostname-matching certificate is not required to start HTTPS. Browsers can show trust warnings until that identity is trusted or replaced.
+- Certificate installation is a separate command/menu step. Replacement PEM pairs are validated, copied into protected storage and selected without changing TLS enforcement.
+- Existing HTTPS configurations retain HTTPS on upgrade. Existing listener addresses are preserved.
+- New configuration tests check port availability, TCP reachability, PBSGui HTTP/TLS health, certificate/key matching, the selected certificate pin and engine readiness.
+- Automated regressions exercise HTTP/TLS switching, machine identity persistence, replacement certificates, rejected mismatched keys/pins, closed/occupied/non-PBSGui ports, URL filtering and authentication.
+- Release ZIPs are tested before publication. Firewall setup derives its port from the listener, independently of the optional public URL.
 
-## New in this release
+## Quick configuration
 
-- **Always On availability groups: log backups no longer get stuck.** With
-  point-in-time protection, pbsgui took full backups on the preferred backup
-  replica, which SQL Server sets to a secondary by default. A secondary can only
-  take copy-only full backups, and those do not start the log chain, so log
-  backups could fail with error 4214 indefinitely and the log never truncated
-  (`log_reuse_wait_desc = LOG_BACKUP`). Now:
-  - Full backups run on the **primary**, as normal full backups.
-  - Log backups run on the **preferred backup replica**, as before.
-  - When a database has no full backup to start its chain (newly added, or after
-    a recovery model change), the primary takes a full at its next log interval,
-    even if it is not the preferred replica. A secondary that cannot take its log
-    backup for that reason reports a warning, and fails the run if that lasts
-    over an hour, so a missing primary setup does not go unnoticed.
-  - In a Basic availability group (Standard edition), which allows no backups on
-    a secondary, everything runs on the primary.
-  - The replica's role is read from SQL Server directly, so a non-readable
-    secondary is no longer mistaken for the primary.
-- **Log backups start on the first interval.** A new point-in-time job no longer
-  waits for its first scheduled full: its first log interval takes a full, then
-  log backups follow. A replica whose fulls run on another node takes log
-  backups straight away.
-- **Read-only databases** under point-in-time protection no longer attempt log
-  backups.
-- **New Always On guide** ([docs/ALWAYS-ON.md](https://github.com/sol1/pbsgui/blob/main/docs/ALWAYS-ON.md)):
-  setting up every replica, what runs where for each plan, checking and changing
-  the group's backup preference, reading `log_reuse_wait_desc`, shrinking a log
-  once after it grew, and troubleshooting.
+Run in an elevated PowerShell console from C:\Program Files\PBSGui:
 
-## Upgrading
+```powershell
+.\pbsgui-config.exe set --listen 0.0.0.0:8079 --enforce-tls false --restrict-public-url false
+.\pbsgui-config.exe service restart
+.\pbsgui-config.exe test --json
 
-Install over the previous version as usual. The app and the service must be the
-same version; the installer updates both.
+# Optional HTTPS, using the automatic machine certificate:
+.\pbsgui-config.exe set --enforce-tls true
+.\pbsgui-config.exe service restart
 
-## Known limitations
+# Optional replacement certificate, installed separately:
+.\pbsgui-config.exe certificate install --certificate C:\Certificates\server.pem --private-key C:\Certificates\server-key.pem
+.\pbsgui-config.exe service restart
+```
 
-- The availability group changes, VSS file backups, Windows-account SQL
-  connections, and the relay are new and unvalidated on real hardware; use v0.2.0
-  for production until they have been tested.
-- A Windows-account SQL connection signs in with NTLM, so it does not work where
-  the domain blocks NTLM.
-- Distributed availability groups are not supported yet.
-- With Always On or a failover cluster, use the same PBS API token on every node:
-  PBS refuses backups into a snapshot group from a token other than its owner.
-- Restoring a very old snapshot (one taken before pbsgui stored the database file
-  list) under a new name or into a different instance is not supported over the
-  relay; restore it under its original name, or run the restore from pbsgui
-  installed directly on the SQL host.
+The installer offers Desktop, Web, CLI or All; PATH and scoped firewall setup are optional. Use the Server Core ZIP for headless hosts or the unified ZIP/EXE installers for selectable desktop installation. The offline EXE bundles WebView2; Web/CLI selections skip its installation. ZIP checksum files are attached beside their archives.
 
-Installers are attached below. See the
-[README](https://github.com/sol1/pbsgui#install) for which one to choose, plus
-setup and upgrade steps.
+## Release status and boundaries
+
+This is an unsigned fork prerelease for non-production validation. HTTP sends administration credentials and traffic without transport encryption. TLS enforcement can be enabled at any time; private keys are protected by the machine configuration ACL. CORS permissions are not opened to unrelated sites, and mutations still require the application client header. SQL certificate validation and PBS fingerprint checks are unchanged.
+
+A local port check does not prove inbound firewall/routing access. From another Windows machine, run Test-NetConnection SERVER -Port 8079. Live PBS/SQL/VSS recovery and a real Server Core deployment still require lab qualification. Source builds require Rust 1.92 or newer. Windows numeric product/file metadata is 0.4.0; the full build identifier is 0.4.0-cormier-core.2.
+
+[Server Core configuration](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.2/docs/SERVER-CORE.md) | [Installation](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.2/docs/INSTALLATION.md) | [CLI](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.2/docs/CLI.md) | [Security validation](https://github.com/cormierconsulting/pbsgui/blob/v0.4.0-cormier-core.2/docs/SECURITY-VALIDATION.md)

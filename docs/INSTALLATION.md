@@ -15,7 +15,7 @@ WebView2 is installed only for Desktop/All selections; the offline installer
 includes its runtime, while the online installer downloads it when needed.
 Both verify the runtime installer's trusted Microsoft Authenticode signature
 before running it. See [SECURITY-VALIDATION.md](SECURITY-VALIDATION.md) for scan
-results, remaining warnings and SQL certificate requirements.
+results, resolved advisory warnings and SQL certificate requirements.
 
 Run the installer elevated, select an interface, then choose the installation
 folder. Close the desktop application including its tray icon before upgrading,
@@ -68,7 +68,7 @@ WebView2 itself; Desktop/All require an existing runtime or the graphical instal
 ## First web configuration
 
 For a new interactive console installation, the web configuration wizard opens.
-Record the one-time access key, configure the listener/HTTPS and exit to start
+Record the one-time access key, configure the listener/optional TLS and exit to start
 the web service. The graphical installer and `-NonInteractive` deliberately leave
 new web installations pending configuration; they do not put an access key in
 installation logs or start an unconfigured listener.

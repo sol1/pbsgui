@@ -103,7 +103,7 @@ switch ($Profile) {
             Invoke-OperationalCheck 'READ-06' 'Deployed web host readiness and authenticated API' {
                 Assert-Operational (-not [string]::IsNullOrWhiteSpace($WebAccessKeyFile)) '-WebAccessKeyFile is required with -WebUrl.'
                 $uri=[Uri]$WebUrl
-                Assert-Operational ($uri.Scheme -eq 'https' -or ($uri.Scheme -eq 'http' -and $uri.IsLoopback)) 'Deployed web checks require HTTPS except for loopback.'
+                Assert-Operational ($uri.Scheme -in 'http','https') 'Deployed web checks require an HTTP or HTTPS URL.'
                 $url=$WebUrl.TrimEnd('/')
                 . "$PSScriptRoot/operational/Package.ps1"
                 $client=[Net.Http.HttpClient]::new(); $client.Timeout=[TimeSpan]::FromSeconds(10)
