@@ -38,12 +38,19 @@ The repository ignores `artifacts/`.
 | OFF-09 | Missing package/live-target inputs return failure and emit failing JSON/JUnit, rather than false success | Local preflight only |
 | OFF-10 | Desktop/Web/CLI/All selection, upgrade guards, optional PATH and scoped firewall behavior | Temporary files, mocked machine APIs |
 | OFF-11 | Configuration owner/ACL protection applies to existing files and rejects junction traversal | Elevated Windows, isolated fixture directories |
+| OFF-12 | Actual Windows Firewall rule creation, idempotent re-enable and foreign-owner refusal | Elevated disposable Windows; UUID-named temporary rule removed on completion |
 | PKG-01 | ZIP integrity, expected contents, executable startup, configuration and HTTP/TLS lifecycle work | Extracted package and disposable configuration |
 
 OFF-08 needs elevation on Windows because production named pipes permit SYSTEM
 and Administrators only. A non-elevated run records that stage as skipped. OFF-07
 still exercises the real protocol and engine handler using a randomly named pipe
 with the test user's default DACL. Production pipe security is unchanged.
+
+OFF-12 is skipped outside elevated Windows. Its fixture uses an unused ephemeral
+port and a UUID rule name, and cleanup runs after successful and failed checks.
+Normal tests cover command printing, menu choices, invalid ports, conflicting
+actions and backend failures without changing firewall policy. Package checks
+print the TCP 8097 command only; they never apply it.
 
 The engine operational scenarios exercise:
 

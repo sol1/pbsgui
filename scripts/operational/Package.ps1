@@ -78,6 +78,9 @@ function Test-OperationalPackage([string]$ArchivePath) {
     Remove-Module PBSGui.Installer
     foreach ($name in @('pbsgui-cli.exe','pbsgui-web.exe','pbsgui-config.exe')) { Invoke-OperationalTool (Join-Path $package $name) @('--version') | Out-Null }
     Invoke-OperationalTool (Join-Path $package 'pbsgui-engine.exe') @('version') | Out-Null
+    $firewallCommand=Invoke-OperationalTool (Join-Path $package 'pbsgui-engine.exe') @('port-access','--port','8097','--show-command')
+    Assert-Operational ($firewallCommand.Stdout.StartsWith('# Run in PowerShell as Administrator.')) 'Firewall command output is not a saveable PowerShell script.'
+    Assert-Operational ($firewallCommand.Stdout.Contains('-LocalPort 8097')) 'Firewall helper did not retain the requested port.'
     $configFile = Join-Path $script:OperationalOutput 'web.json'
     $configExe = Join-Path $package 'pbsgui-config.exe'
     $webExe = Join-Path $package 'pbsgui-web.exe'

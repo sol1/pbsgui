@@ -38,6 +38,11 @@ The source/workflow review also changed:
   Authenticode verification before execution.
 - SQL connections require encryption and certificate/host validation; the previous
   unconditional `trust_cert()` bypass was removed.
+- The standalone engine port-access helper requires an explicit automatic action
+  and OS administrator privileges. Command printing is read-only. Automatic setup
+  uses system PowerShell and its trusted NetSecurity module, validates the numeric
+  port, limits changes to a named helper-owned Domain/Private rule and refuses
+  conflicting owner markers. It does not open Public profiles or alter services.
 
 ## SQL certificate requirement
 

@@ -20,6 +20,7 @@ mod jobstore;
 mod metrics;
 mod netdest;
 mod notify;
+mod port_access;
 mod relay;
 mod restore;
 mod scheduler;
@@ -69,6 +70,9 @@ enum Command {
     },
     /// Print version and platform information.
     Version,
+    /// Show or try to apply a Windows Firewall rule for the web administration port.
+    #[command(alias = "enable-port-access")]
+    PortAccess(port_access::Options),
 }
 
 #[derive(Subcommand)]
@@ -109,8 +113,11 @@ enum ServiceAction {
 async fn main() -> anyhow::Result<()> {
     pbs_client::install_tls_provider();
     init_tracing();
-    apply_worker_limit();
-    match Cli::parse().command {
+    let command = Cli::parse().command;
+    if !matches!(&command, Command::PortAccess(_)) {
+        apply_worker_limit();
+    }
+    match command {
         Command::Serve { socket } => {
             config::ensure_dirs()?;
             let store = Arc::new(JobStore::load());
@@ -118,6 +125,7 @@ async fn main() -> anyhow::Result<()> {
             run_engine(store, &socket).await
         }
         Command::Service { action } => run_service(action),
+        Command::PortAccess(options) => port_access::execute(options).await,
         Command::Relay { action } => match action {
             RelayAction::AddAgent { name } => relay::setup::cli_add_agent(&name),
             RelayAction::Join {
