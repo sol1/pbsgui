@@ -3,6 +3,13 @@
 These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
 This page describes implementation and test evidence, not a production deployment.
 
+Core 14 corrects server-level permission checks in SQL credential provisioning,
+readiness and native metadata access. Discovered Always On replicas prompt to add
+the endpoint and pin its displayed certificate; accepting reruns preview. Blocked
+creation shows actionable reasons beside the button. Automated fixtures cover
+acceptance, rejection, certificate failures and changes during preview. Live SQL
+provisioning and backup remain environment qualification work.
+
 Core 13 adds Proxmox VE realm sign-in across web, desktop and CLI. Root PAM setup
 pins the server certificate and creates PBS-SQL-Backup plus a scoped group reader;
 root passwords are not saved. Members default to Read-only, with explicit Config
