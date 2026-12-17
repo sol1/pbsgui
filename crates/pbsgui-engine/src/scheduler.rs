@@ -28,6 +28,9 @@ pub async fn run(store: Arc<JobStore>) {
         std::collections::HashMap::new();
     loop {
         tick.tick().await;
+        if crate::configuration::restore_pending() {
+            continue;
+        }
         let now = unix_now();
         for job in store.list() {
             if let Some(kind) = due_kind(&job, now) {
@@ -276,6 +279,14 @@ pub fn validate_job(job: &Job) -> anyhow::Result<()> {
             | SqlProtection::SecondaryCopy { schedule } => validate(schedule),
         },
         JobSource::Files { .. } => validate(&job.schedule),
+        JobSource::Configuration => {
+            anyhow::ensure!(
+                matches!(job.destination, pbsgui_ipc::JobDestination::Pbs { .. }),
+                "Scheduled configuration backups require a PBS destination"
+            );
+            anyhow::ensure!(!job.encrypted,"Configuration backups use the recovery password; disable additional per-job key encryption");
+            validate(&job.schedule)
+        }
     }
 }
 

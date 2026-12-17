@@ -33,6 +33,9 @@ pub struct Auth {
     hash_slots: Arc<tokio::sync::Semaphore>,
 }
 impl Auth {
+    fn provider(&self) -> anyhow::Result<Option<crate::proxmox_auth::Policy>> {
+        crate::proxmox_auth::load_path(&self.store.directory().join("proxmox-auth.json"))
+    }
     pub fn machine() -> anyhow::Result<Arc<Self>> {
         let store = Store::machine();
         if !store.recovery().exists()
@@ -75,22 +78,45 @@ impl Auth {
             .clone()
             .try_acquire_owned()
             .context("Sign-in is busy; try again")?;
+        if let Request::AuthLogin { username, password } = &request {
+            if !username.contains('@') {
+                if username == "admin" && self.recovery.exists() {
+                    if let Ok(generation) = self.recovery.consume(username, password) {
+                        return self.issue(
+                            LocalUser {
+                                username: "admin".into(),
+                                role: UserRole::Admin,
+                                enabled: true,
+                                master: true,
+                                revision: 1,
+                            },
+                            Identity::Recovery(generation),
+                        );
+                    }
+                }
+                let store = self.store.clone();
+                let name = username.clone();
+                let password = password.clone();
+                let user =
+                    tokio::task::spawn_blocking(move || store.verify(&name, &password)).await??;
+                ensure!(
+                    !self.store.directory().join("proxmox-auth.json").exists()
+                        || user.role == UserRole::Admin,
+                    "Use Proxmox sign-in; only local administrators remain available for recovery"
+                );
+                return self.issue(user, Identity::Local);
+            }
+        }
         if let Request::AuthUnlock { key } = &request {
             ensure!(
-                crate::proxmox_auth::load()?.is_none()
+                self.provider()?.is_none()
                     && !self.store.initialized()?
                     && self.store.check_setup_key(key)?,
                 "Invalid initial access key or setup already completed"
             );
             return Ok(Reply::AuthStatus { initialized: false });
         }
-        let recovery = matches!(&request,Request::AuthLogin{username,..} if username=="admin")
-            && self.recovery.exists();
-        let provider = if recovery {
-            None
-        } else {
-            crate::proxmox_auth::load()?
-        };
+        let provider = self.provider()?;
         let (user, identity) = match request {
             Request::AuthOpenIdStart {
                 realm,
@@ -126,21 +152,6 @@ impl Auth {
                             .into(),
                     },
                 );
-            }
-            Request::AuthLogin { username, password }
-                if username == "admin" && self.recovery.exists() =>
-            {
-                let generation = self.recovery.consume(&username, &password)?;
-                (
-                    LocalUser {
-                        username,
-                        role: UserRole::Admin,
-                        enabled: true,
-                        master: true,
-                        revision: 1,
-                    },
-                    Identity::Recovery(generation),
-                )
             }
             Request::AuthLogin { username, password }
             | Request::AuthProxmox {
@@ -270,7 +281,8 @@ impl Auth {
                 });
             }
             Identity::Proxmox { revision, ticket } => {
-                let p = crate::proxmox_auth::load()?
+                let p = self
+                    .provider()?
                     .context("Proxmox sign-in configuration changed")?;
                 ensure!(
                     p.revision == revision,
@@ -284,12 +296,14 @@ impl Auth {
                 );
                 return crate::proxmox_auth::authorize(&p, &session.username).await;
             }
-            Identity::Local => ensure!(
-                crate::proxmox_auth::load()?.is_none(),
-                "Local password sessions are disabled; sign in through Proxmox"
-            ),
+            Identity::Local => {}
         }
         let user = self.store.user(&session.username)?;
+        ensure!(
+            !self.store.directory().join("proxmox-auth.json").exists()
+                || user.role == UserRole::Admin,
+            "Use Proxmox sign-in; only local administrators remain available for recovery"
+        );
         ensure!(
             user.revision == session.revision,
             "Credentials or role changed; sign in again"
@@ -381,12 +395,18 @@ impl Auth {
             .await;
             return;
         }
+        let _configuration_guard = if crate::configuration::writes_configuration(&request) {
+            Some(crate::configuration::GATE.write().await)
+        } else {
+            None
+        };
         let reply = match request {
             Request::GetProxmoxAuth=>crate::proxmox_auth::settings().await.map(|view|Reply::ProxmoxAuth{view}),
             Request::PreviewProxmoxCertificate{endpoint}=>crate::proxmox_auth::preview(&endpoint).await.map(|view|Reply::ProxmoxAuth{view}),
+            Request::TrustProxmoxCertificate{endpoint,sha256,confirmed}=>crate::proxmox_auth::trust(&endpoint,&sha256,confirmed).await.map(|_|Reply::Finished{success:true,message:"Proxmox certificate trust saved permanently. Sign in again through Proxmox.".into()}),
             Request::JoinProxmox{endpoint,sha256,password,challenge}=>crate::proxmox_auth::join(&endpoint,&sha256,&password,challenge.as_deref()).await.map(|view|Reply::ProxmoxAuth{view}),
             Request::SetProxmoxRole{username,role}=>crate::proxmox_auth::set_role(&username,role).await.map(|_|Reply::Finished{success:true,message:"Proxmox role saved; sign in again".into()}),
-            Request::ListUsers|Request::SaveUser{..}|Request::DeleteUser{..}|Request::ChangePassword{..} if crate::proxmox_auth::load().is_ok_and(|p|p.is_some())=>Err(anyhow::anyhow!("Manage identities and passwords in Proxmox; manage PBSGui roles in Proxmox authentication settings")),
+            Request::ListUsers|Request::SaveUser{..}|Request::DeleteUser{..}|Request::ChangePassword{..} if user.username.contains('@') && crate::proxmox_auth::load().is_ok_and(|p|p.is_some())=>Err(anyhow::anyhow!("Manage identities and passwords in Proxmox; manage PBSGui roles in Proxmox authentication settings")),
             Request::AuthWhoami => Ok(Reply::AuthUser { user }),
             Request::ListUsers => self.store.users().map(|users| Reply::Users { users }),
             Request::SaveUser {
@@ -460,11 +480,20 @@ fn allowed(role: UserRole, request: &Request) -> bool {
     if role == UserRole::Admin {
         return true;
     }
+    if matches!(request,Request::SaveJob{job} if matches!(job.source,pbsgui_ipc::JobSource::Configuration))
+    {
+        return false;
+    }
     if matches!(
         request,
         Request::ListUsers
             | Request::GetProxmoxAuth
             | Request::PreviewProxmoxCertificate { .. }
+            | Request::TrustProxmoxCertificate { .. }
+            | Request::BackupConfiguration { .. }
+            | Request::InspectConfigurationBackup { .. }
+            | Request::RestoreConfiguration { .. }
+            | Request::SaveConfigurationJob { .. }
             | Request::JoinProxmox { .. }
             | Request::SetProxmoxRole { .. }
             | Request::EnrollBackupService { .. }

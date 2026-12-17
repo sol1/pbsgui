@@ -28,3 +28,14 @@ test('HTTP page sends neither Proxmox sign-in nor root enrollment credentials',a
  assert.equal(p.calls.length,1);assert.match(p.element('web-login-error').textContent,/requires HTTPS/);assert.equal(p.element('app-login-password').value,'');
  await assert.rejects(p.context.window.pbsgui.invoke('join_proxmox',{password:'do-not-send'}),/requires HTTPS/);assert.equal(p.calls.length,1);
 });
+test('local administrator selection uses local password authentication while Proxmox is configured',async()=>{
+ const p=await page({replies:[{authenticated:false,initialized:true,provider:{enabled:true,realms:[{realm:'pam',type:'pam'}]}},{authenticated:true,user:{username:'master',role:'admin'}}]});
+ p.element('app-realm').value='';p.element('app-username').value='master';p.element('app-login-password').value='local fixture password';
+ await p.element('web-login-form').onsubmit({preventDefault(){}});
+ const request=JSON.parse(p.calls[1].options.body);assert.equal(request.action,'login');assert.equal(request.username,'master');assert.equal(p.context.window.pbsgui.user.role,'admin');
+});
+test('configuration recovery passwords are blocked before HTTP transmission',async()=>{
+ const p=await page({protocol:'http:',replies:[{authenticated:false,initialized:true}]});
+ for(const command of ['backup_configuration','inspect_configuration_backup','restore_configuration','save_configuration_job'])await assert.rejects(p.context.window.pbsgui.invoke(command,{password:'do-not-transmit'}),/require HTTPS/);
+ assert.equal(p.calls.length,1);
+});

@@ -92,3 +92,11 @@ provision restricted SQL credentials. Prompt to add discovered Always On replica
 and trust their displayed certificates, then rerun preview automatically. Explain
 creation blockers beside the button and retain explicit final review. Publish
 the normal installer and ZIP variants with all CI and release package gates.
+
+## Core 15
+
+Repair nested installer resource extraction. Preserve permanent local Admin
+access independently of Proxmox trust/availability and repair console input modes.
+Provide explicit persisted Proxmox certificate rotation without rejoining. Add
+password-encrypted application configuration download, scheduled PBS jobs and
+portable staged recovery of settings, credentials and backup encryption keys.

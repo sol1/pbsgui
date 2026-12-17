@@ -232,6 +232,7 @@ pub fn render(store: &JobStore) -> String {
         let (source, plan) = match &job.source {
             JobSource::Sql { protection, .. } => ("sql", protection_label(protection)),
             JobSource::Files { .. } => ("files", ""),
+            JobSource::Configuration => ("configuration", ""),
         };
         let destination = match &job.destination {
             JobDestination::Pbs { .. } => "pbs",

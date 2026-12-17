@@ -205,6 +205,7 @@ const SQL_PLAN_BADGE = {
 
 function sourceSummary(job) {
   const s = job.source || {};
+  if (s.type === "configuration") return "PBSGui configuration and credentials";
   if (s.type === "sql") {
     const plan = SQL_PLAN_LABEL[s.protection?.plan] || "backup";
     return `SQL ${plan}: ${(s.databases || []).length} db(s)`;
@@ -215,6 +216,7 @@ function sourceSummary(job) {
 function destSummary(job) {
   const d = job.destination || {};
   if (d.type === "folder") return `folder ${d.path}`;
+  if(job.source?.type==="configuration")return "PBS (password-encrypted configuration)";
   return job.encrypted ? "PBS (encrypted)" : "PBS";
 }
 
@@ -222,7 +224,7 @@ function destSummary(job) {
 function isBrowsable(job) {
   return (
     job.destination?.type === "pbs" &&
-    (job.source?.type === "files" || job.source?.type === "sql")
+    ["files","sql","configuration"].includes(job.source?.type)
   );
 }
 
@@ -366,7 +368,8 @@ function renderJobsSummary(jobs) {
 function jobBadges(job) {
   const out = [];
   const sql = job.source?.type === "sql";
-  out.push(`<span class="badge badge-src">${sql ? "SQL Server" : "Files"}</span>`);
+  out.push(`<span class="badge badge-src">${sql ? "SQL Server" : job.source?.type === "configuration" ? "PBSGui configuration" : "Files"}</span>`);
+  if (job.source?.type === "configuration") out.push('<span class="badge badge-enc">password encrypted</span>');
   if (sql && job.source.protection) {
     const plan = job.source.protection.plan;
     out.push(`<span class="badge">${escapeHtml(SQL_PLAN_BADGE[plan] || plan)}</span>`);
@@ -475,8 +478,11 @@ function showWizStep(n) {
 
 function updateSourceType() {
   const sql = el("f-source-type").value === "sql";
+  const configuration = el("f-source-type").value === "configuration";
+  el("src-configuration").classList.toggle("hidden", !configuration);
+  el("job-encryption").classList.toggle("hidden", configuration);
   el("src-sql").classList.toggle("hidden", !sql);
-  el("src-files").classList.toggle("hidden", sql);
+  el("src-files").classList.toggle("hidden", sql || configuration);
   // SQL jobs schedule from the protection plan, so the generic schedule controls
   // are hidden on the Schedule step.
   el("schedule-controls").classList.toggle("hidden", sql);
@@ -783,6 +789,8 @@ async function openEditor(job) {
 
   const source = job?.source || { type: "files" };
   el("f-source-type").value = source.type;
+  el("f-config-password").value = "";
+  el("f-config-password-confirm").value = "";
   renderSources(source.type === "files" ? source.sources || [] : []);
   el("f-excludes").value = (source.type === "files" ? source.excludes || [] : []).join("\n");
   el("f-change-detection").checked = source.type === "files" ? !!source.change_detection : false;
@@ -861,6 +869,7 @@ function gatherSqlProtection() {
 }
 
 function gatherSource() {
+  if (el("f-source-type").value === "configuration") return {type:"configuration"};
   if (el("f-source-type").value === "sql") {
     const databases = Array.from(el("sql-db-pick").querySelectorAll("input:checked")).map((c) => c.value);
     return {
@@ -890,7 +899,7 @@ function gatherDestination() {
 
 function gatherJob() {
   // Encryption applies to PBS destinations only (folders get a plain .bak).
-  const encrypted = el("f-dest-type").value === "pbs" && el("f-encrypt").checked;
+  const encrypted = el("f-dest-type").value === "pbs" && el("f-encrypt").checked && el("f-source-type").value!=="configuration";
   // SQL jobs schedule themselves from their protection plan; the top-level
   // schedule is used only by file jobs.
   const isSql = el("f-source-type").value === "sql";
@@ -931,11 +940,16 @@ async function saveJob() {
   } else if (!job.destination.path) {
     return alert("Folder path is required");
   }
-  if (job.source.type === "files" && job.destination.type === "folder") {
+  if (["files","configuration"].includes(job.source.type) && job.destination.type === "folder") {
     return alert("Backing up files to a folder is not supported yet; choose PBS.");
   }
   try {
-    await invoke("save_job", { job });
+    if(job.source.type==="configuration") {
+      const password=el("f-config-password").value;
+      if(!password&&editing?.source?.type!=="configuration")return alert("Enter a recovery password with at least 12 characters.");
+      if(password!==el("f-config-password-confirm").value)return alert("Recovery passwords do not match.");
+      try {await invoke("save_configuration_job",{job,password:password||null});}finally{el("f-config-password").value="";el("f-config-password-confirm").value="";}
+    } else await invoke("save_job", { job });
   } catch (err) {
     return alert("save failed: " + err);
   }
@@ -2926,7 +2940,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   el("n-test-email").onclick = () => testNotificationChannel("email");
   el("n-test-webhook").onclick = () => testNotificationChannel("webhook");
   el("new-job").onclick = () => openEditor(null);
-  el("cancel-edit").onclick = () => showView("jobs");
+  el("cancel-edit").onclick = () => {el("f-config-password").value="";el("f-config-password-confirm").value="";showView("jobs");};
   el("wiz-next").onclick = () => showWizStep(wizStep + 1);
   el("wiz-back").onclick = () => showWizStep(wizStep - 1);
   el("wiz-save").onclick = saveJob;

@@ -3136,6 +3136,7 @@ name = "pbsgui-engine"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "argon2",
  "base64 0.22.1",
  "clap",
  "glob",

@@ -1,5 +1,58 @@
 use super::*;
 #[tokio::test]
+async fn local_administrator_still_signs_in_and_works_with_a_damaged_provider() {
+    let f = Fixture::new();
+    f.master().await;
+    std::fs::write(
+        f._dir.path().join("proxmox-auth.json"),
+        b"broken certificate/provider data",
+    )
+    .unwrap();
+    let reply = f
+        .call(Request::AuthLogin {
+            username: "master".into(),
+            password: "master fixture password".into(),
+        })
+        .await;
+    let Reply::AuthSession { token, .. } = reply else {
+        panic!("{reply:?}")
+    };
+    assert!(matches!(
+        f.send(&token, Request::ListJobs).await,
+        Reply::Jobs { .. }
+    ));
+    assert!(matches!(
+        f.call(Request::AuthLogin {
+            username: "master".into(),
+            password: "wrong password".into()
+        })
+        .await,
+        Reply::Error { .. }
+    ));
+}
+#[test]
+fn configuration_recovery_is_admin_only() {
+    for request in [
+        Request::BackupConfiguration {
+            password: "fixture".into(),
+        },
+        Request::InspectConfigurationBackup {
+            data: "fixture".into(),
+            password: "fixture".into(),
+        },
+        Request::RestoreConfiguration {
+            data: "fixture".into(),
+            password: "fixture".into(),
+            confirmed: true,
+            resume_schedules: false,
+        },
+    ] {
+        assert!(allowed(UserRole::Admin, &request));
+        assert!(!allowed(UserRole::Config, &request));
+        assert!(!allowed(UserRole::ReadOnly, &request));
+    }
+}
+#[tokio::test]
 async fn one_use_recovery_admin_does_not_need_a_local_password_record_and_rotation_revokes_it() {
     let f = Fixture::new();
     let token = pbsgui_core::accounts::random_secret();

@@ -38,6 +38,95 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
         return;
     }
     match request {
+        Request::BackupConfiguration { password } => {
+            let result =
+                tokio::task::spawn_blocking(move || crate::configuration::export(&password)).await;
+            let reply = match result {
+                Ok(Ok(data)) => Reply::ConfigurationBackup {
+                    view: serde_json::json!({"data":data,"filename":format!("pbsgui-configuration-{}.pbsgui",unix_now())}),
+                },
+                Ok(Err(e)) => Reply::Error {
+                    message: format!("{e:#}"),
+                },
+                Err(e) => Reply::Error {
+                    message: e.to_string(),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
+        Request::InspectConfigurationBackup { data, password } => {
+            let result = tokio::task::spawn_blocking(move || {
+                crate::configuration::inspect(&data, &password)
+            })
+            .await;
+            let reply = match result {
+                Ok(Ok(view)) => Reply::ConfigurationBackup { view },
+                Ok(Err(e)) => Reply::Error {
+                    message: format!("{e:#}"),
+                },
+                Err(e) => Reply::Error {
+                    message: e.to_string(),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
+        Request::RestoreConfiguration {
+            data,
+            password,
+            confirmed,
+            resume_schedules,
+        } => {
+            let result = crate::configuration::stage(data, password, confirmed, resume_schedules);
+            let _=responder.send(&result.map(|_|Reply::Finished{success:true,message:"Configuration restore staged. Restart the engine and web services to apply. A password-encrypted rollback copy is saved as configuration-before-restore.pbsgui.".into()}).unwrap_or_else(|e|Reply::Error{message:format!("{e:#}")})).await;
+        }
+        Request::SaveConfigurationJob { job, password } => {
+            static SAVE_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            let _guard = SAVE_GATE.lock().await;
+            let id = job.id.clone();
+            let result = (|| -> anyhow::Result<()> {
+                if let Some(error) = store.load_error() {
+                    anyhow::bail!("{error}");
+                }
+                anyhow::ensure!(
+                    matches!(job.source, JobSource::Configuration),
+                    "Expected a configuration backup job"
+                );
+                crate::scheduler::validate_job(&job)?;
+                backup::validate_pbs_groups(&job, &store.list())?;
+                let key = crate::configuration::password_key(&id);
+                let previous = secrets::get(&key)?;
+                let old_job = store.get(&id);
+                let changed = password.is_some();
+                if let Some(password) = password {
+                    anyhow::ensure!(
+                        (12..=256).contains(&password.len()),
+                        "Recovery password must be 12–256 bytes"
+                    );
+                    secrets::set(&key, &password)?;
+                }
+                anyhow::ensure!(
+                    secrets::get(&key)?.is_some(),
+                    "Set a configuration recovery password first"
+                );
+                if let Err(error) = store.save_job(job) {
+                    if changed {
+                        if let Some(previous) = previous {
+                            secrets::set(&key, &previous)?;
+                        } else {
+                            secrets::delete(&key)?;
+                        }
+                    }
+                    if let Some(old_job) = old_job {
+                        let _ = store.save_job(old_job);
+                    } else {
+                        let _ = store.delete(&id);
+                    }
+                    return Err(error);
+                }
+                Ok(())
+            })();
+            let _ = responder.send(&saved_reply(id, result)).await;
+        }
         request @ (Request::GetBackupServiceSetup
         | Request::EnrollBackupService { .. }
         | Request::RemoveBackupService { .. }
@@ -131,6 +220,7 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
         | Request::GetProxmoxAuth
         | Request::PreviewProxmoxCertificate { .. }
         | Request::JoinProxmox { .. }
+        | Request::TrustProxmoxCertificate { .. }
         | Request::SetProxmoxRole { .. }
         | Request::AuthUnlock { .. }
         | Request::AuthLogin { .. }
@@ -169,6 +259,15 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             // Refuse a job whose PBS snapshot groups would collide with its own
             // or another job's (interleaved chains corrupt restore windows).
             let result = crate::scheduler::validate_job(&job)
+                .and_then(|()| {
+                    if matches!(job.source, JobSource::Configuration) {
+                        anyhow::ensure!(
+                            secrets::get(&crate::configuration::password_key(&job.id))?.is_some(),
+                            "Use configuration backup setup to set a recovery password first"
+                        );
+                    }
+                    Ok(())
+                })
                 .and_then(|()| backup::validate_pbs_groups(&job, &store.list()))
                 .and_then(|()| store.save_job(job));
             let _ = responder.send(&saved_reply(id, result)).await;
@@ -177,6 +276,7 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
         Request::DeleteJob { id } => {
             // Remove the job's encryption key too; nothing else references it.
             let _ = enckey::clear(&id);
+            let _ = secrets::delete(&crate::configuration::password_key(&id));
             let _ = responder.send(&deleted_reply(store.delete(&id))).await;
         }
 
@@ -585,7 +685,9 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
 fn protect_pending(store: &JobStore, request: &Request) -> anyhow::Result<()> {
     use crate::sql::native;
     let blocked = match request {
-        Request::SaveJob { job } if native::has_pending_job(&job.id)? => {
+        Request::SaveJob { job } | Request::SaveConfigurationJob { job, .. }
+            if native::has_pending_job(&job.id)? =>
+        {
             let old = store
                 .get(&job.id)
                 .context("Pending SQL backup has no job record")?;
@@ -1811,7 +1913,10 @@ fn job_pbs_context(store: &JobStore, job_id: &str) -> anyhow::Result<PbsContext>
     let job = store
         .get(job_id)
         .ok_or_else(|| anyhow::anyhow!("no such job: {job_id}"))?;
-    if !matches!(job.source, pbsgui_ipc::JobSource::Files { .. }) {
+    if !matches!(
+        job.source,
+        pbsgui_ipc::JobSource::Files { .. } | pbsgui_ipc::JobSource::Configuration
+    ) {
         anyhow::bail!("browsing and restore are only available for file backups for now");
     }
     // Load any stored key regardless of the current `encrypted` flag (see

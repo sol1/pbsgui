@@ -15,6 +15,7 @@ use std::{
 };
 
 pub async fn run() -> anyhow::Result<()> {
+    pbsgui_ipc::console::prepare()?;
     let args = Cli::parse();
     let mut client = Client {
         token: None,
@@ -88,54 +89,133 @@ pub async fn run() -> anyhow::Result<()> {
     }
     match command {
         Command::AdminToken => unreachable!(),
-        Command::Proxmox { action } => match action {
-            Proxmox::Show => {
-                client.execute(Request::GetProxmoxAuth).await?;
+        Command::Configuration {
+            action,
+            recovery_password_file,
+        } => {
+            let confirm_password = recovery_password_file.is_none()
+                && matches!(
+                    &action,
+                    Configuration::Export { .. } | Configuration::Schedule { .. }
+                );
+            let password = match recovery_password_file {
+                Some(path) => app_password_file(&path)?,
+                None => hidden("Configuration recovery password (12+ characters)")?
+                    .context("Recovery password required")?,
+            };
+            if confirm_password {
+                anyhow::ensure!(
+                    hidden("Confirm configuration recovery password")?.as_deref()
+                        == Some(password.as_str()),
+                    "Recovery passwords do not match"
+                );
             }
-            Proxmox::Preview { endpoint } => {
-                client
-                    .execute(Request::PreviewProxmoxCertificate { endpoint })
-                    .await?;
-            }
-            Proxmox::Role { username, role } => {
-                let role = match role.as_str() {
-                    "admin" => UserRole::Admin,
-                    "config" => UserRole::Config,
-                    _ => UserRole::ReadOnly,
-                };
-                client
-                    .execute(Request::SetProxmoxRole { username, role })
-                    .await?;
-            }
-            Proxmox::Join { endpoint, sha256 } => {
-                if !args.yes && !interactive::confirm("Join Proxmox, create the PBS-SQL-Backup access group and a scoped group-reader identity, then disable local password sign-in?")?{bail!("Cancelled");}
-                let mut password =
-                    hidden("Proxmox root@pam password (or fully authenticated Proxmox ticket)")?
-                        .context("Root authentication required")?;
-                let mut challenge = None;
-                loop {
+            match action {
+                Configuration::Export { output } => {
                     let reply = client
-                        .query(Request::JoinProxmox {
-                            endpoint: endpoint.clone(),
-                            sha256: sha256.clone(),
+                        .query(Request::BackupConfiguration { password })
+                        .await?;
+                    let Reply::ConfigurationBackup { view } = reply else {
+                        bail!("Engine returned no configuration backup")
+                    };
+                    let data = view["data"].as_str().context("Backup data missing")?;
+                    let mut options = std::fs::OpenOptions::new();
+                    options.write(true).create_new(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        options.mode(0o600);
+                    }
+                    let mut file = options.open(&output)?;
+                    file.write_all(data.as_bytes())?;
+                    file.sync_all()?;
+                    eprintln!("Encrypted configuration backup saved: {}", output.display());
+                }
+                Configuration::Inspect { file } => {
+                    client
+                        .execute(Request::InspectConfigurationBackup {
+                            data: configuration_data(&file)?,
                             password,
-                            challenge,
                         })
                         .await?;
-                    if let Reply::ProxmoxAuth { view } = &reply {
-                        if let Some(c) = view["challenge"].as_str() {
-                            challenge = Some(c.to_owned());
-                            password =
-                                hidden("Proxmox MFA response (totp:123456 or recovery:CODE)")?
-                                    .context("MFA required")?;
-                            continue;
-                        }
-                    }
-                    client.display(&reply)?;
-                    break;
+                }
+                Configuration::Restore {
+                    file,
+                    resume_schedules,
+                } => {
+                    let data = configuration_data(&file)?;
+                    client
+                        .execute(Request::InspectConfigurationBackup {
+                            data: data.clone(),
+                            password: password.clone(),
+                        })
+                        .await?;
+                    if args.yes||interactive::confirm("Replace configuration and credentials at the next engine restart? A rollback backup will be saved")? {client.execute(Request::RestoreConfiguration{data,password,confirmed:true,resume_schedules}).await?;}
+                }
+                Configuration::Schedule { job_file } => {
+                    client
+                        .execute(Request::SaveConfigurationJob {
+                            job: read_json(&job_file)?,
+                            password: Some(password),
+                        })
+                        .await?;
                 }
             }
-        },
+        }
+        Command::Proxmox { action } => {
+            match action {
+                Proxmox::Trust { endpoint, sha256 } => {
+                    if args.yes||interactive::confirm("Permanently trust this exact certificate for the saved Proxmox endpoint?")? {client.execute(Request::TrustProxmoxCertificate{endpoint,sha256,confirmed:true}).await?;}
+                }
+                Proxmox::Show => {
+                    client.execute(Request::GetProxmoxAuth).await?;
+                }
+                Proxmox::Preview { endpoint } => {
+                    client
+                        .execute(Request::PreviewProxmoxCertificate { endpoint })
+                        .await?;
+                }
+                Proxmox::Role { username, role } => {
+                    let role = match role.as_str() {
+                        "admin" => UserRole::Admin,
+                        "config" => UserRole::Config,
+                        _ => UserRole::ReadOnly,
+                    };
+                    client
+                        .execute(Request::SetProxmoxRole { username, role })
+                        .await?;
+                }
+                Proxmox::Join { endpoint, sha256 } => {
+                    if !args.yes && !interactive::confirm("Join Proxmox, create the PBS-SQL-Backup access group and a scoped group-reader identity, then disable local password sign-in?")?{bail!("Cancelled");}
+                    let mut password = hidden(
+                        "Proxmox root@pam password (or fully authenticated Proxmox ticket)",
+                    )?
+                    .context("Root authentication required")?;
+                    let mut challenge = None;
+                    loop {
+                        let reply = client
+                            .query(Request::JoinProxmox {
+                                endpoint: endpoint.clone(),
+                                sha256: sha256.clone(),
+                                password,
+                                challenge,
+                            })
+                            .await?;
+                        if let Reply::ProxmoxAuth { view } = &reply {
+                            if let Some(c) = view["challenge"].as_str() {
+                                challenge = Some(c.to_owned());
+                                password =
+                                    hidden("Proxmox MFA response (totp:123456 or recovery:CODE)")?
+                                        .context("MFA required")?;
+                                continue;
+                            }
+                        }
+                        client.display(&reply)?;
+                        break;
+                    }
+                }
+            }
+        }
         Command::BootstrapKey => unreachable!("bootstrap handled locally"),
         Command::Users { action } => match action {
             Users::List => {
@@ -611,6 +691,13 @@ pub async fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn configuration_data(path: &Path) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        std::fs::metadata(path)?.len() <= 24 * 1024 * 1024,
+        "Configuration backup file exceeds 24 MiB"
+    );
+    Ok(std::fs::read_to_string(path)?)
+}
 fn app_password_file(path: &Path) -> anyhow::Result<String> {
     let bytes = std::fs::read(path)?;
     if bytes.len() > 1024 {
@@ -811,6 +898,8 @@ pub fn destructive(request: &Request) -> bool {
             | Request::Restore { .. }
             | Request::RestoreSql { .. }
             | Request::RestoreSqlToFile { .. }
+            | Request::RestoreConfiguration { .. }
+            | Request::TrustProxmoxCertificate { .. }
             | Request::ClearEncryptionKey { .. }
             | Request::ImportEncryptionKey { .. }
     )
@@ -875,6 +964,8 @@ pub(crate) async fn execute(client: &Client, request: Request, yes: bool) -> any
                 "Replace key for job {}? Old backups still require their original key",
                 client::safe(job_id)
             ),
+            Request::RestoreConfiguration{..}=>"Stage replacement of application configuration and credentials for the next engine restart?".into(),
+            Request::TrustProxmoxCertificate{endpoint,..}=>format!("Replace the saved certificate pin for {}?",client::safe(endpoint)),
             _ => unreachable!("destructive requests handled above"),
         };
         if !interactive::confirm(&message)? {

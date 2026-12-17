@@ -123,6 +123,27 @@ async fn pinned_proxmox_login_preserves_mfa_and_enforces_live_group_membership()
         revision: "revision".into(),
         roles: BTreeMap::new(),
     };
+    let policy_file = dir.path().join("proxmox-auth.json");
+    save_path(&policy_file, &p).unwrap();
+    let p = load_path(&policy_file).unwrap().unwrap();
+    assert_eq!(p.sha256, tls.fingerprint.replace(':', ""));
+    assert!(
+        accepted_policy(p.clone(), "https://other.example:8006", &p.sha256)
+            .await
+            .is_err()
+    );
+    assert!(accepted_policy(p.clone(), &p.endpoint, &"0".repeat(64))
+        .await
+        .is_err());
+    let updated = accepted_policy(p.clone(), &p.endpoint, &p.sha256)
+        .await
+        .unwrap();
+    assert_eq!(updated.reader, p.reader);
+    assert_eq!(updated.secret_key, p.secret_key);
+    assert_eq!(updated.roles, p.roles);
+    assert_ne!(updated.revision, p.revision);
+    save_path(&policy_file, &updated).unwrap();
+    let p = load_path(&policy_file).unwrap().unwrap();
     let challenge = ticket(&p, "operator@pam", "fixture-password", None)
         .await
         .unwrap();

@@ -1,7 +1,8 @@
 # Web interface on Windows Server Core
 
 
-Core 13 supports [Proxmox VE sign-in and one-use local admin recovery](PROXMOX-AUTH.md).
+Core 15 supports [Proxmox VE sign-in with independent local administration](PROXMOX-AUTH.md)
+and [encrypted application configuration backup and recovery](CONFIGURATION-BACKUP.md).
 Use `pbsgui-config admin-token` locally from an elevated terminal to generate a token.
 See also [SQL-host backup services](SERVICE.md) and
 [native SQL staging, restricted credentials and agent-free Always On](SQL-CREDENTIALS.md).

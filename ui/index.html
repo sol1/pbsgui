@@ -109,9 +109,16 @@
             <select id="f-source-type">
               <option value="files">Files and folders</option>
               <option value="sql">SQL Server databases</option>
+              <option value="configuration">PBSGui application configuration (Admin)</option>
             </select>
           </label>
 
+          <div id="src-configuration" class="hidden">
+            <p>Back up this installation's settings, jobs, connections, certificate trust, credentials and encryption keys in a password-encrypted recovery file.</p>
+            <label>Recovery password<input id="f-config-password" type="password" minlength="12" maxlength="256" autocomplete="new-password" /></label>
+            <label>Confirm recovery password<input id="f-config-password-confirm" type="password" maxlength="256" autocomplete="new-password" /></label>
+            <p class="help muted">Keep this password outside PBSGui. When editing an existing configuration job, leave it blank to keep its password. A changed password applies to future backups.</p>
+          </div>
           <div id="src-files">
             <div class="sources-head">
               <span>Sources</span>
@@ -201,7 +208,7 @@
               <input id="f-compress" type="checkbox" checked />
               <span>Compress backups (zstd; automatically skipped for data that does not shrink)</span>
             </label>
-            <div class="enc-panel">
+            <div id="job-encryption" class="enc-panel">
               <label class="enc-toggle">
                 <input id="f-encrypt" type="checkbox" />
                 <span>Encrypt this backup (client-side, AES-256-GCM)</span>
@@ -735,7 +742,7 @@
       <div id="app-users-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="app-users-title">
         <div class="modal"><h2 id="app-users-title">Users and Proxmox authentication</h2><p>Admin runs backups/restores and manages users. Config edits settings, connections and jobs; scheduled jobs run automatically. Read-only can view.</p>
           <details id="proxmox-setup"><summary>Connect to Proxmox VE</summary><p>Authenticate as root@pam to create the PBS-SQL-Backup access group and a group reader with read-only permissions. The root password is never saved. Local passwords are disabled after joining. Generate emergency admin tokens locally with pbsgui-config admin-token.</p>
-            <form id="proxmox-join-form"><label>Proxmox VE URL<input id="proxmox-endpoint" type="url" required placeholder="https://pve.example:8006" /></label><button id="proxmox-preview" type="button">Preview certificate</button><pre id="proxmox-certificate"></pre><label class="check"><input id="proxmox-trust" type="checkbox" required /> I verified and accept this certificate fingerprint</label><label><span id="proxmox-root-label">root@pam password (or authenticated Proxmox ticket)</span><input id="proxmox-root-password" type="password" autocomplete="off" required maxlength="16384" /></label><button type="submit">Connect to Proxmox</button></form><p id="proxmox-join-status" role="status"></p>
+            <form id="proxmox-join-form"><label>Proxmox VE URL<input id="proxmox-endpoint" type="url" required placeholder="https://pve.example:8006" /></label><button id="proxmox-preview" type="button">Preview certificate</button><pre id="proxmox-certificate"></pre><label class="check"><input id="proxmox-trust" type="checkbox" required /> I verified and accept this certificate fingerprint</label><button id="proxmox-save-trust" type="button" disabled>Save trusted certificate for existing connection</button><label><span id="proxmox-root-label">root@pam password (or authenticated Proxmox ticket)</span><input id="proxmox-root-password" type="password" autocomplete="off" required maxlength="16384" /></label><button type="submit">Connect to Proxmox</button></form><p id="proxmox-join-status" role="status"></p>
           </details>
           <div id="app-users-list"></div>
           <form id="app-users-form"><label>Username<input id="app-edit-user" required autocomplete="off" maxlength="64" /></label><label>Role<select id="app-edit-role"><option value="read_only">Read-only</option><option value="config">Config</option><option value="admin">Admin</option></select></label><label>New password (required for new users; blank keeps existing)<input id="app-edit-password" type="password" autocomplete="new-password" maxlength="256" /></label><label class="check"><input id="app-edit-enabled" type="checkbox" checked /> Enabled</label><button type="submit">Save user</button></form>
@@ -756,6 +763,7 @@
       <script src="accounts.js"></script>
     <script src="sql-native.js"></script>
     <script src="services.js"></script>
+    <script src="configuration.js"></script>
     <script src="main.js"></script>
   </body>
 </html>

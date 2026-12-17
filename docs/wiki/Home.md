@@ -5,8 +5,10 @@ This fork adds a standalone web interface, a complete terminal interface and
 repeatable operational validation for headless Windows Server Core use.
 
 **These changes are on [{{branch}}]({{repo}}/tree/{{branch}})** and the fork's
-`main` branch. [Cormier Core 14]({{repo}}/releases/tag/v0.4.0-cormier-core.14)
-fixes SQL credential provisioning and prompts to add and trust discovered replicas.
+`main` branch. [Cormier Core 15]({{repo}}/releases/tag/v0.4.0-cormier-core.15)
+repairs installer extraction and local administration, persists Proxmox trust
+updates, and adds encrypted application configuration backup/recovery. It includes
+Core 14 SQL provisioning and replica prompts.
 It includes Core 13's Proxmox VE sign-in, access-group membership, role mappings
 and one-use local admin recovery, Core 12's separate SQL-host backup service package,
 management from PBSGui and same-port HTTP-to-HTTPS redirects, plus Core 11's
@@ -17,6 +19,7 @@ intend to test; installers include the full fork version in their filenames.
 
 | Guide | Contents |
 | --- | --- |
+| [Configuration backup and recovery]({{wiki}}/Configuration-Backup) | Encrypted downloads, scheduled PBS copies, portable credentials and offline administration |
 | [Installation choices]({{wiki}}/Installation-Choices) | Original Desktop, Web, CLI or All; graphical, console and unattended installation |
 | [SQL-host backup services]({{wiki}}/Backup-Services) | Separate service-only installation, enrollment, configuration, status and job management |
 | [Proxmox VE sign-in]({{wiki}}/Proxmox-Authentication) | Root PAM setup, access-group membership, application roles and single-use local admin recovery |

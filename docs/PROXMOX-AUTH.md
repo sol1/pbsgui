@@ -81,12 +81,24 @@ Admin session follows the configured session duration. Generating a new token
 invalidates the old token and any previous recovery session. Tokens cannot be
 generated remotely through the web or application API.
 
-After joining, permanent local passwords, initial-key bootstrap and existing local
-password sessions are disabled. The old local account file is preserved for
-migration/recovery, but is not an authentication fallback. Manage human passwords
-and MFA in Proxmox. A provider outage does not prevent local token generation or
-one-use admin recovery. `pbsgui-config` can use that token even while the engine is
-stopped; normal Proxmox console sign-in requires the engine to be running.
+Core 15 keeps saved local Admin passwords and sessions available after joining.
+Select Local administrator in the web/desktop realm picker, or enter its bare
+username in the CLI. `pbsgui-config` verifies local accounts without contacting
+Proxmox and works while the engine is stopped. Non-Admin local accounts use
+Proxmox after joining; initial-key bootstrap remains unavailable after joining.
+An elevated local administrator can run `pbsgui-config local-admin` to create or
+reset a permanent local Admin. One-use recovery tokens remain supported.
+
+Accepted certificate fingerprints are stored in the protected machine policy.
+To rotate one, sign in with a local Admin, preview/accept the replacement under
+Users / Authentication and select **Save trusted certificate for existing
+connection**. The endpoint, reader credential and role mappings are preserved.
+The CLI provides `proxmox trust ENDPOINT --sha256 FINGERPRINT`. Certificate changes
+are never accepted silently. Provider discovery is bounded so an unavailable
+provider cannot indefinitely hold the local sign-in screen.
+
+See [configuration backup and recovery](CONFIGURATION-BACKUP.md) to download or
+schedule encrypted recovery copies of the machine policy, credentials and keys.
 
 ## CLI
 

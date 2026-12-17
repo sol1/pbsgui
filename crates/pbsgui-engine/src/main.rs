@@ -14,6 +14,7 @@ mod archive;
 mod auth;
 mod backup;
 mod changedet;
+mod configuration;
 mod connstore;
 mod enckey;
 mod handler;
@@ -172,6 +173,7 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let _instance_lock = isolate_instance(data_directory)?;
             config::ensure_dirs()?;
+            configuration::apply_pending()?;
             let store = Arc::new(JobStore::load());
             tracing::info!(socket, "engine serving IPC");
             run_engine(store, &socket).await

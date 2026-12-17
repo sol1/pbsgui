@@ -195,6 +195,7 @@ jobs:
           tauri build @configs --config src-tauri/webview-online.conf.json
           if ($LASTEXITCODE -ne 0) { throw 'Online installer build failed.' }
           ./scripts/Export-WindowsInstaller.ps1 -Version $env:PBSGUI_INSTALLER_VERSION -Variant Online
+          ./scripts/Test-NsisPayload.ps1
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Package unified Windows ZIP
