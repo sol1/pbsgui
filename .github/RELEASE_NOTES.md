@@ -1,4 +1,11 @@
-# PBSGui Cormier Core 0.4.0-cormier-core.16
+# PBSGui Cormier Core 0.4.0-cormier-core.17
+
+Fixes SQL provisioning error 15118 when creating the metadata signing
+certificate. Its generated private-key password previously contained only
+lowercase hexadecimal characters. Certificate and backup-login passwords now
+retain 256 bits of randomness and include uppercase, lowercase, numeric and
+symbol characters. SQL password policy remains enabled. Existing logins,
+passwords and certificates are not reset.
 
 Fixes Always On credential creation being blocked by database CONTROL checks on
 secondary replicas. Database CONTROL is required on writable primaries; AG
@@ -49,6 +56,6 @@ confirmation. Editing the setup invalidates earlier approvals.
 Includes Core 13 Proxmox VE sign-in, access-group roles and single-use local admin
 recovery, Core 12 service-only packages and same-port HTTP-to-HTTPS redirects,
 and Core 11 firewall ownership protection. Installer names include the full
-0.4.0-cormier-core.16 version. Fork artifacts are unsigned. Automated fixtures
+0.4.0-cormier-core.17 version. Fork artifacts are unsigned. Automated fixtures
 cover provisioning UI, certificate approval, declined/failed previews and stale
 responses; live SQL/PBS provisioning and backup qualification remains separate.
