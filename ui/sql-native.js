@@ -58,8 +58,13 @@
       if (target.login_exists) reasons.push(`${server}: login ${view.login_name || "with this name"} already exists. Choose a new, unused backup login name; existing accounts are never overwritten.`);
       if (!target.can_provision) reasons.push(`${server}: the temporary provisioning identity lacks CONTROL SERVER. Use a temporary administrator with the required provisioning permissions.`);
       if (!target.mixed_mode && $("sqln-runtime").value === "sql_login") reasons.push(`${server}: SQL logins are unavailable in Windows-only mode. Select an existing dedicated Windows account.`);
-      for (const db of target.databases || []) if (!db.can_grant) reasons.push(`${server}: the temporary provisioning identity lacks CONTROL on ${db.database}. Use an administrator with permission on that database.`);
+      for (const db of target.databases || []) {
+        if (db.is_secondary === true) continue;
+        if (db.writable === false) reasons.push(`${server}: ${db.database} is unavailable or read-only. Database grants require its writable primary.`);
+        else if (!db.can_grant) reasons.push(`${server}: the temporary provisioning identity lacks CONTROL on ${db.database}. Use an administrator with permission on that database.`);
+      }
     }
+    if (view.databases_without_writable_primary?.length) reasons.push(`No approved writable primary was found for ${view.databases_without_writable_primary.join(", ")}. Add and review the current primary endpoint, then preview again.`);
     if (view.unreviewed_replicas?.length) reasons.push(`Discovered replicas (${view.unreviewed_replicas.map(r => r.server).join(", ")}) still need approval. Preview again to add and trust them when prompted.`);
     if (view.can_apply === true && !discover) return "Preview passed. Tick the review confirmation above to enable Create required credentials.";
     return `Creation is blocked. ${reasons.join(" ") || "The preview did not approve creation. Review the preview details below and preview again after resolving the reported requirements."}`;
