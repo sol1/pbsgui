@@ -1,4 +1,14 @@
-# PBSGui Cormier Core 0.4.0-cormier-core.15
+# PBSGui Cormier Core 0.4.0-cormier-core.16
+
+Fixes Always On credential creation being blocked by database CONTROL checks on
+secondary replicas. Database CONTROL is required on writable primaries; AG
+secondaries receive the database user and grants through replication. Each
+selected database must have an approved writable primary, and every instance
+still requires the temporary provisioning identity to have CONTROL SERVER.
+Unavailable/read-only databases and missing writable primaries now have specific
+blocker messages. Backup login permissions remain scoped.
+
+This expedited release was requested without local checks or waiting for CI.
 
 Fixes online/offline installer extraction of nested SQL metadata files by creating
 each resource's parent directory before writing it. A native NSIS extraction
@@ -39,6 +49,6 @@ confirmation. Editing the setup invalidates earlier approvals.
 Includes Core 13 Proxmox VE sign-in, access-group roles and single-use local admin
 recovery, Core 12 service-only packages and same-port HTTP-to-HTTPS redirects,
 and Core 11 firewall ownership protection. Installer names include the full
-0.4.0-cormier-core.15 version. Fork artifacts are unsigned. Automated fixtures
+0.4.0-cormier-core.16 version. Fork artifacts are unsigned. Automated fixtures
 cover provisioning UI, certificate approval, declined/failed previews and stale
 responses; live SQL/PBS provisioning and backup qualification remains separate.

@@ -34,7 +34,7 @@ as that user. The preview shows the actual SQL identity. If that identity lacks
 permission, enter temporary SQL or Windows administrator credentials. Browser
 setup requires explicit temporary credentials and HTTPS. They are never saved.
 
-The preview checks effective CONTROL SERVER and CONTROL on selected databases;
+The preview checks effective CONTROL SERVER on every approved instance and CONTROL on selected databases at their writable primaries. AG secondaries receive users/grants through replication; every selected database must have an approved writable primary. The checks use effective permissions;
 membership in sysadmin is not the check. Runtime grants are selected-database
 CONNECT, BACKUP DATABASE, and optionally BACKUP LOG. Certificate-signed master
 procedures expose database-scoped state/topology and operation-correlated backup

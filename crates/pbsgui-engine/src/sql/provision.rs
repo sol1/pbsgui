@@ -153,13 +153,14 @@ async fn preview_inner(
         let exists = row.get::<i32, _>("login_exists") == Some(1);
         let mut dbs = Vec::new();
         for db in &plan.databases {
-            let query=format!("SELECT CAST(HAS_PERMS_BY_NAME({},'DATABASE','CONTROL') AS int) AS can_grant,CAST(DATABASEPROPERTYEX({},'Updateability') AS nvarchar(128)) AS updateability;",literal(db),literal(db));
+            let query=format!("SELECT CAST(HAS_PERMS_BY_NAME({db},'DATABASE','CONTROL') AS int) AS can_grant,CAST(DATABASEPROPERTYEX({db},'Updateability') AS nvarchar(128)) AS updateability,CAST(sys.fn_hadr_is_primary_replica({db}) AS int) AS is_primary;",db=literal(db));
             let row = rows(&mut client, query)
                 .await?
                 .into_iter()
                 .next()
                 .context("Database permissions unavailable")?;
-            dbs.push(json!({"database":db,"can_grant":row.get::<i32,_>("can_grant")==Some(1),"writable":text(&row,"updateability")=="READ_WRITE"}));
+            let is_secondary = row.get::<i32, _>("is_primary") == Some(0);
+            dbs.push(json!({"database":db,"can_grant":row.get::<i32,_>("can_grant")==Some(1),"writable":!is_secondary && text(&row,"updateability")=="READ_WRITE","is_secondary":is_secondary}));
             let topology=format!("SELECT DISTINCT ar.replica_server_name FROM sys.databases d JOIN sys.availability_replicas local_replica ON local_replica.replica_id=d.replica_id JOIN sys.availability_replicas ar ON ar.group_id=local_replica.group_id WHERE d.name={}",literal(db));
             for row in rows(&mut client, topology).await? {
                 let server = text(&row, "replica_server_name");
@@ -191,17 +192,34 @@ async fn preview_inner(
     let token = pbsgui_core::accounts::digest(&serde_json::to_string(
         &json!({"plan":clean,"targets":views,"discovered":discovered}),
     )?);
+    let databases_without_writable_primary: Vec<_> = plan
+        .databases
+        .iter()
+        .filter(|database| {
+            !views.iter().any(|v| {
+                v["databases"].as_array().is_some_and(|dbs| {
+                    dbs.iter().any(|d| {
+                        d["database"].as_str() == Some(database.as_str()) && d["writable"] == true
+                    })
+                })
+            })
+        })
+        .cloned()
+        .collect();
     let allowed = views.iter().all(|v| {
         v["can_provision"] == true
             && v["login_exists"] == false
             && (plan.windows_account.is_some() || v["mixed_mode"] == true)
-            && v["databases"]
-                .as_array()
-                .is_some_and(|dbs| dbs.iter().all(|d| d["can_grant"] == true))
+            && v["databases"].as_array().is_some_and(|dbs| {
+                dbs.iter().all(|d| {
+                    d["is_secondary"] == true || (d["writable"] == true && d["can_grant"] == true)
+                })
+            })
     }) && missing.is_empty()
+        && databases_without_writable_primary.is_empty()
         && !plan.databases.is_empty();
     Ok(
-        json!({"available_databases":available,"staging_commands":super::native::setup_commands(plan.connection.staging.as_ref().unwrap()),"engine_host":std::env::var("COMPUTERNAME").unwrap_or_default(),"identity":views.first().and_then(|v|v.get("identity")),"targets":views,"discovered_replicas":discovered,"unreviewed_replicas":missing,"can_apply":allowed,"preview_token":token,"login_name":plan.windows_account.as_deref().unwrap_or(&plan.login_name),"databases":plan.databases,"log_backups":plan.log_backups,"sql_preview":grant_preview(plan),"instructions":"Review all discovered replica ports and certificates, then preview again. CONTROL SERVER and selected-database CONTROL are checked as effective permissions, not sysadmin membership. Existing logins are never overwritten/adopted. Windows-only instances require an existing dedicated Windows identity or manual setup; mixed mode is never changed."}),
+        json!({"available_databases":available,"staging_commands":super::native::setup_commands(plan.connection.staging.as_ref().unwrap()),"engine_host":std::env::var("COMPUTERNAME").unwrap_or_default(),"identity":views.first().and_then(|v|v.get("identity")),"targets":views,"discovered_replicas":discovered,"unreviewed_replicas":missing,"databases_without_writable_primary":databases_without_writable_primary,"can_apply":allowed,"preview_token":token,"login_name":plan.windows_account.as_deref().unwrap_or(&plan.login_name),"databases":plan.databases,"log_backups":plan.log_backups,"sql_preview":grant_preview(plan),"instructions":"Review all discovered replica ports and certificates, then preview again. CONTROL SERVER is required on each instance; selected-database CONTROL is required only on writable primaries. AG secondaries receive database users and grants through replication. Every selected database needs an approved writable primary. Existing logins are never overwritten/adopted. Windows-only instances require an existing dedicated Windows identity or manual setup; mixed mode is never changed."}),
     )
 }
 pub fn grant_preview(plan: &SqlProvisionPlan) -> String {
