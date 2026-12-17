@@ -14,6 +14,10 @@ pub fn ident(value: &str) -> String {
 pub fn literal(value: &str) -> String {
     format!("N'{}'", value.replace('\'', "''"))
 }
+fn generated_password() -> String {
+    // Retain 256 random bits and guarantee all four password complexity classes.
+    format!("Q9!m{}", pbsgui_core::accounts::random_secret())
+}
 fn normalized(server: &str) -> (String, String) {
     let (host, instance) = server.split_once('\\').unwrap_or((server, ""));
     let instance = if instance.eq_ignore_ascii_case("MSSQLSERVER") {
@@ -236,7 +240,7 @@ pub fn grant_preview(plan: &SqlProvisionPlan) -> String {
     out
 }
 async fn install_metadata(client: &mut SqlClient) -> anyhow::Result<()> {
-    let password = pbsgui_core::accounts::random_secret();
+    let password = generated_password();
     let sql=format!("USE master; IF CERT_ID({cert}) IS NULL CREATE CERTIFICATE {ci} ENCRYPTION BY PASSWORD={pw} WITH SUBJECT=N'PBSGui bounded backup metadata'; IF SUSER_ID({login}) IS NULL CREATE LOGIN {li} FROM CERTIFICATE {ci}; IF NOT EXISTS(SELECT 1 FROM sys.server_principals WHERE name={login} AND type='C') THROW 51010,'Metadata principal name is already in use',1; GRANT VIEW SERVER STATE TO {li}; IF TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))>=16 EXEC(N'GRANT VIEW SERVER PERFORMANCE STATE TO {li}'); DECLARE @binary nvarchar(max)=CONVERT(nvarchar(max),CERTENCODED(CERT_ID({cert})),1); IF NOT EXISTS(SELECT 1 FROM msdb.sys.certificates WHERE name={cert}) EXEC(N'USE msdb; CREATE CERTIFICATE {ci} FROM BINARY = '+@binary); IF (SELECT thumbprint FROM master.sys.certificates WHERE name={cert})<>(SELECT thumbprint FROM msdb.sys.certificates WHERE name={cert}) THROW 51011,'Metadata certificate mismatch',1; EXEC(N'USE msdb; IF USER_ID({quoted_cert}) IS NULL CREATE USER {ci} FROM CERTIFICATE {ci}; GRANT SELECT ON dbo.backupset TO {ci}; GRANT SELECT ON dbo.backupmediafamily TO {ci}; GRANT SELECT ON dbo.backupfile TO {ci};');",cert=literal(CERT),ci=ident(CERT),pw=literal(&password),login=literal(CERT_LOGIN),li=ident(CERT_LOGIN),quoted_cert=literal(CERT).replace('\'',"''"));
     client.simple_query(sql).await?.into_results().await?;
     for (name, module) in [
@@ -278,7 +282,7 @@ pub async fn apply(
     let password = if plan.windows_account.is_some() {
         plan.windows_password.clone()
     } else {
-        Some(format!("Pbs9!{}", pbsgui_core::accounts::random_secret()))
+        Some(generated_password())
     };
     let sid = format!(
         "0x{}",
