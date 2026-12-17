@@ -91,6 +91,7 @@ jobs:
           tauri build --config src-tauri/engine-sidecar.conf.json --config build-version.json --config src-tauri/webview-online.conf.json
           if ($LASTEXITCODE -ne 0) { throw 'Online installer build failed.' }
           ./scripts/Export-WindowsInstaller.ps1 -Version $env:PBSGUI_INSTALLER_VERSION -Variant Online
+          ./scripts/Test-NsisPayload.ps1
       # Signing is wired but gated on the DigiCert secrets (see release.yml); CI
       # builds are unsigned. Upload the two installers as SEPARATE artifacts so the
       # small online one (~5 MB) can be downloaded without the ~200 MB offline one.

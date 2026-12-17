@@ -1,4 +1,24 @@
-# PBSGui Cormier Core 0.4.0-cormier-core.14
+# PBSGui Cormier Core 0.4.0-cormier-core.15
+
+Fixes online/offline installer extraction of nested SQL metadata files by creating
+each resource's parent directory before writing it. A native NSIS extraction
+regression now checks every bundled resource against its source hash.
+
+Restores permanent local Admin sign-in after Proxmox setup. The configuration
+console verifies those passwords offline, repairs inherited console input/echo
+modes and restores them on Ctrl+C. Elevated local administrators can create or
+reset the account with `pbsgui-config local-admin`.
+
+Proxmox certificate trust can be saved/rotated independently of joining, without
+recreating the reader credential or role mappings. Bounded provider discovery
+and local authentication keep recovery available during provider/certificate failures.
+
+Adds downloadable password-encrypted PBSGui configuration recovery files and
+scheduled configuration backup jobs to PBS. Includes settings, jobs, connections,
+certificate trust, credentials and encryption keys. Web/desktop and CLI offer
+inspection and staged restore; credentials are imported into the destination
+engine account. Original schedules resume only when explicitly selected.
+See the packaged CONFIGURATION-BACKUP.md guide.
 
 SQL credential setup now prompts to add a discovered Always On replica and trust
 its displayed certificate. The prompt shows the server, port, subject, issuer,
@@ -19,6 +39,6 @@ confirmation. Editing the setup invalidates earlier approvals.
 Includes Core 13 Proxmox VE sign-in, access-group roles and single-use local admin
 recovery, Core 12 service-only packages and same-port HTTP-to-HTTPS redirects,
 and Core 11 firewall ownership protection. Installer names include the full
-0.4.0-cormier-core.14 version. Fork artifacts are unsigned. Automated fixtures
+0.4.0-cormier-core.15 version. Fork artifacts are unsigned. Automated fixtures
 cover provisioning UI, certificate approval, declined/failed previews and stale
 responses; live SQL/PBS provisioning and backup qualification remains separate.

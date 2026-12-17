@@ -21,6 +21,7 @@
       "../docs/LOCAL-ACCOUNTS.md": "LOCAL-ACCOUNTS.md",
       "../docs/SQL-CREDENTIALS.md": "SQL-CREDENTIALS.md",
       "../docs/SERVICE.md": "SERVICE.md",
+      "../docs/CONFIGURATION-BACKUP.md": "CONFIGURATION-BACKUP.md",
       "../scripts/New-PBSGuiSqlCredentialScript.ps1": "New-PBSGuiSqlCredentialScript.ps1",
       "../crates/pbsgui-engine/src/sql/metadata-state.sql": "sql-metadata/metadata-state.sql",
       "../crates/pbsgui-engine/src/sql/metadata-backup.sql": "sql-metadata/metadata-backup.sql",

@@ -129,6 +129,15 @@ fn configured_router(config: Config, settings: Option<crate::settings::Context>)
         )
         .route("/api/info", get(info))
         .route(
+            "/configuration.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../../ui/configuration.js"),
+                )
+            }),
+        )
+        .route(
             "/api/settings",
             get(crate::settings::get).put(crate::settings::save),
         )
@@ -143,7 +152,10 @@ fn configured_router(config: Config, settings: Option<crate::settings::Context>)
         .route("/api/settings/restart", post(crate::settings::restart))
         .route("/api/settings/test", post(crate::settings::test))
         .route("/api/settings/firewall", post(crate::settings::firewall))
-        .route("/api/request", post(engine_request))
+        .route(
+            "/api/request",
+            post(engine_request).layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
         .route(
             "/health/live",
             get(|| async { Json(json!({"status": "ok"})) }),
@@ -502,6 +514,10 @@ async fn engine_request(
         && matches!(
             &request,
             EngineRequest::SqlProvisionPreview { .. }
+                | EngineRequest::BackupConfiguration { .. }
+                | EngineRequest::InspectConfigurationBackup { .. }
+                | EngineRequest::RestoreConfiguration { .. }
+                | EngineRequest::SaveConfigurationJob { .. }
                 | EngineRequest::EnrollBackupService { .. }
                 | EngineRequest::JoinProxmox { .. }
                 | EngineRequest::SqlProvisionApply { .. }

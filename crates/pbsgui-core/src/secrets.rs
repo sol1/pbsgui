@@ -13,6 +13,51 @@ mod imp {
     fn service() -> &'static str {
         crate::profile().keyring_service
     }
+    pub fn snapshot() -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::ERROR_NOT_FOUND;
+        use windows::Win32::Security::Credentials::{
+            CredEnumerateW, CredFree, CREDENTIALW, CRED_ENUMERATE_FLAGS,
+        };
+        let mut count = 0;
+        let mut entries: *mut *mut CREDENTIALW = std::ptr::null_mut();
+        // Enumerate names only; keyring decodes secrets using its own native format.
+        if let Err(error) = unsafe {
+            CredEnumerateW(
+                PCWSTR::null(),
+                CRED_ENUMERATE_FLAGS(0),
+                &mut count,
+                &mut entries,
+            )
+        } {
+            if error.code() == ERROR_NOT_FOUND.to_hresult() {
+                return Ok(Default::default());
+            }
+            return Err(error.into());
+        }
+        struct NativeEntries(*mut *mut CREDENTIALW);
+        impl Drop for NativeEntries {
+            fn drop(&mut self) {
+                unsafe { CredFree(self.0.cast()) }
+            }
+        }
+        let _guard = NativeEntries(entries);
+        if count == 0 {
+            return Ok(Default::default());
+        }
+        anyhow::ensure!(count <= 16384, "Too many credential records");
+        let suffix = format!(".{}", service());
+        let mut result = std::collections::BTreeMap::new();
+        for entry in unsafe { std::slice::from_raw_parts(entries, count as usize) } {
+            let target = unsafe { (**entry).TargetName.to_string() }?;
+            if let Some(key) = target.strip_suffix(&suffix) {
+                if let Some(value) = get(key)? {
+                    result.insert(key.to_owned(), value);
+                }
+            }
+        }
+        Ok(result)
+    }
 
     pub fn set(key: &str, secret: &str) -> anyhow::Result<()> {
         Entry::new(service(), key)?.set_password(secret)?;
@@ -70,6 +115,9 @@ mod imp {
     pub fn get(key: &str) -> anyhow::Result<Option<String>> {
         Ok(load().get(key).cloned())
     }
+    pub fn snapshot() -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+        Ok(load().into_iter().collect())
+    }
 
     pub fn delete(key: &str) -> anyhow::Result<()> {
         let mut map = load();
@@ -78,7 +126,7 @@ mod imp {
     }
 }
 
-pub use imp::{delete, get, set};
+pub use imp::{delete, get, set, snapshot};
 
 // Unit tests must never read or modify an installed engine's credential store.
 #[cfg(test)]
@@ -97,6 +145,14 @@ mod imp {
     }
     pub fn get(key: &str) -> anyhow::Result<Option<String>> {
         Ok(store().lock().unwrap().get(key).cloned())
+    }
+    pub fn snapshot() -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+        Ok(store()
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect())
     }
     pub fn delete(key: &str) -> anyhow::Result<()> {
         store().lock().unwrap().remove(key);

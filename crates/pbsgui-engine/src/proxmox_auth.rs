@@ -26,6 +26,9 @@ pub struct Policy {
 }
 pub fn load() -> anyhow::Result<Option<Policy>> {
     let path = crate::config::config_dir().join("proxmox-auth.json");
+    load_path(&path)
+}
+pub(crate) fn load_path(path: &std::path::Path) -> anyhow::Result<Option<Policy>> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -46,10 +49,10 @@ pub fn load() -> anyhow::Result<Option<Policy>> {
     Ok(Some(p))
 }
 fn save(p: &Policy) -> anyhow::Result<()> {
-    crate::signed::write_atomic(
-        &crate::config::config_dir().join("proxmox-auth.json"),
-        &serde_json::to_vec_pretty(p)?,
-    )
+    save_path(&crate::config::config_dir().join("proxmox-auth.json"), p)
+}
+fn save_path(path: &std::path::Path, p: &Policy) -> anyhow::Result<()> {
+    crate::signed::write_atomic(path, &serde_json::to_vec_pretty(p)?)
 }
 pub fn endpoint(value: &str) -> anyhow::Result<url::Url> {
     let u = url::Url::parse(value)
@@ -81,7 +84,7 @@ fn client(p: &Policy) -> anyhow::Result<reqwest::Client> {
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(5))
         .build()?)
 }
 async fn call(
@@ -284,16 +287,21 @@ pub async fn public() -> anyhow::Result<Value> {
                     json!({"enabled":true,"endpoint":p.endpoint,"group":GROUP,"realms":c.realms}),
                 );
             }
-            let realms = call(
-                &p,
-                reqwest::Method::GET,
-                "/access/domains",
-                &[],
-                None,
-                false,
+            let realms = tokio::time::timeout(
+                Duration::from_secs(2),
+                call(
+                    &p,
+                    reqwest::Method::GET,
+                    "/access/domains",
+                    &[],
+                    None,
+                    false,
+                ),
             )
             .await
-            .unwrap_or_else(|_| json!([]));
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_else(|| json!([]));
             *cache = Some(RealmCache {
                 revision: p.revision.clone(),
                 read_at: std::time::Instant::now(),
@@ -466,9 +474,38 @@ pub async fn join(
 }
 pub async fn settings() -> anyhow::Result<Value> {
     let p = load()?.context("Proxmox sign-in is not configured")?;
+    let active=tokio::time::timeout(Duration::from_secs(2),members(&p)).await.unwrap_or_else(|_|Err(anyhow::anyhow!("Proxmox membership lookup timed out. Local administrators can repair certificate trust here.")));
     Ok(
-        json!({"endpoint":p.endpoint,"sha256":p.sha256,"group":GROUP,"roles":p.roles,"members":members(&p).await?,"reader":p.reader}),
+        json!({"endpoint":p.endpoint,"sha256":p.sha256,"group":GROUP,"roles":p.roles,"members":active.as_ref().cloned().unwrap_or_default(),"membership_error":active.err().map(|e|e.to_string()),"reader":p.reader}),
     )
+}
+pub async fn trust(origin: &str, sha256: &str, confirmed: bool) -> anyhow::Result<()> {
+    ensure!(
+        confirmed,
+        "Preview and confirm the Proxmox certificate first"
+    );
+    let _gate = WRITE_GATE.lock().await;
+    let p = load()?.context("Proxmox sign-in is not configured")?;
+    let p = accepted_policy(p, origin, sha256).await?;
+    save(&p)?;
+    *REALMS.lock().await = None;
+    Ok(())
+}
+async fn accepted_policy(mut p: Policy, origin: &str, sha256: &str) -> anyhow::Result<Policy> {
+    ensure!(
+        endpoint(origin)?.origin() == endpoint(&p.endpoint)?.origin(),
+        "Certificate updates must use the saved Proxmox endpoint; use Connect to change providers"
+    );
+    p.sha256 = sha256.into();
+    client(&p)?;
+    ensure!(
+        preview(origin).await?["sha256"]
+            .as_str()
+            .is_some_and(|observed| observed.eq_ignore_ascii_case(sha256)),
+        "The Proxmox certificate changed since preview; preview and accept it again"
+    );
+    p.revision = pbsgui_core::accounts::random_secret();
+    Ok(p)
 }
 pub async fn set_role(username: &str, role: UserRole) -> anyhow::Result<()> {
     let _gate = WRITE_GATE.lock().await;

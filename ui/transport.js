@@ -16,8 +16,9 @@
     "generate_encryption_key", "import_encryption_key", "get_encryption_key", "clear_encryption_key",
     "get_notifications", "save_notifications", "get_metrics", "save_metrics", "test_notification",
     "list_users", "save_user", "delete_user", "change_password",
-    "get_proxmox_auth", "preview_proxmox_certificate", "join_proxmox", "set_proxmox_role",
+    "get_proxmox_auth", "preview_proxmox_certificate", "trust_proxmox_certificate", "join_proxmox", "set_proxmox_role",
     "sql_provision_preview", "sql_provision_apply", "check_sql_backup", "list_sql_pending",
+    "backup_configuration", "inspect_configuration_backup", "restore_configuration", "save_configuration_job",
   ]);
   let loginPending;
   let firstLogin;
@@ -63,7 +64,7 @@
     document.getElementById("app-key-label").classList.toggle("hidden",!unlocking);
     document.getElementById("app-account-fields").classList.toggle("hidden",unlocking);
     document.getElementById("app-confirm-label").classList.toggle("hidden",initialized);
-    document.getElementById("app-login-help").textContent=mfaChallenge?"Enter your Proxmox MFA response, for example totp:123456 or recovery:CODE. For security-key realms, use a fully authenticated Proxmox session ticket.":provider?.enabled?"Sign in through Proxmox VE. Membership in PBS-SQL-Backup is required. Local admin accepts only a CLI-generated one-use token. OpenID and security-key users can use a fully authenticated Proxmox ticket as the password.":unlocking?"Enter the initial access key from pbsgui-config, or generate a one-use admin token locally to begin Proxmox setup.":!initialized?"Create the master administrator. A username and password are required before application access.":"Sign in with your application username and password, or a CLI-generated admin token.";
+    document.getElementById("app-login-help").textContent=mfaChallenge?"Enter your Proxmox MFA response, for example totp:123456 or recovery:CODE. For security-key realms, use a fully authenticated Proxmox session ticket.":provider?.enabled?"Sign in through Proxmox VE. Membership in PBS-SQL-Backup is required. Local administrator accepts its saved password or a CLI-generated one-use token. OpenID and security-key users can use a fully authenticated Proxmox ticket as the password.":unlocking?"Enter the initial access key from pbsgui-config, or generate a one-use admin token locally to begin Proxmox setup.":!initialized?"Create the master administrator. A username and password are required before application access.":"Sign in with your application username and password, or a CLI-generated admin token.";
     document.getElementById("app-password-label").textContent=mfaChallenge?"MFA response":provider?.enabled?"Password, Proxmox ticket, or local admin token":"Password or admin token";
     document.getElementById("app-realm-label").classList.toggle("hidden",!provider?.enabled);
     const selectedRealm=document.getElementById("app-realm").value;
@@ -87,12 +88,12 @@
             }
             let username=document.getElementById("app-username").value.trim();
             const realm=document.getElementById("app-realm").value;
-            if(provider?.enabled && realm && !username.includes("@"))username+=`@${realm}`;
-            if(((provider?.enabled && username!=="admin") || username.includes("@")) && !native && location.protocol!=="https:")throw new Error("Proxmox sign-in requires HTTPS. Enable TLS with pbsgui-config before entering Proxmox credentials.");
+            if(provider?.enabled && realm && username!=="admin" && !username.includes("@"))username+=`@${realm}`;
+            if(username.includes("@") && !native && location.protocol!=="https:")throw new Error("Proxmox sign-in requires HTTPS. Enable TLS with pbsgui-config before entering Proxmox credentials.");
             const password=document.getElementById("app-login-password").value;
             if (!username || !password) throw new Error("Enter username and password.");
             if (!initialized && password!==document.getElementById("app-confirm-password").value) throw new Error("Passwords do not match.");
-            const response=await api("/api/session", { method: "POST", body: JSON.stringify({ action:provider?.enabled && username!=="admin"?"proxmox":initialized?"login":"bootstrap", key:setupKey||"",username,password,challenge:mfaChallenge }) });
+            const response=await api("/api/session", { method: "POST", body: JSON.stringify({ action:provider?.enabled && username.includes("@")?"proxmox":initialized?"login":"bootstrap", key:setupKey||"",username,password,challenge:mfaChallenge }) });
             const state=await response.json();
             if(state.provider?.mfa_required){mfaChallenge=state.provider.challenge;document.getElementById("app-login-password").value="";showLogin();return;}
             if (!state.authenticated || !state.user) throw new Error("Sign-in was not confirmed.");
@@ -143,6 +144,7 @@
       case "users": return reply.users;
       case "auth_user": return reply.user;
       case "proxmox_auth": return reply.view;
+      case "configuration_backup": return reply.view;
       case "sql_provision_preview": return reply.view;
       case "sql_provisioned": return reply;
       case "sql_pending": return reply.operations;
@@ -169,6 +171,7 @@
 
   async function invoke(command, args = {}) {
     if(!native && command==="join_proxmox" && location.protocol!=="https:")throw new Error("Proxmox setup requires HTTPS. Enable TLS with pbsgui-config before entering root credentials.");
+    if(!native && ["backup_configuration","inspect_configuration_backup","restore_configuration","save_configuration_job"].includes(command) && location.protocol!=="https:")throw new Error("Configuration recovery passwords require HTTPS. Enable TLS or use the local CLI.");
     await ready;
     if (loginPending) await loginPending;
     if (native) {
@@ -176,7 +179,7 @@
         if (COMMANDS.has(command) && !STREAMING.has(command)) return resultFor(await native.invoke("app_request",{request:requestFor(command,args)}));
         return await native.invoke(command,args);
       } catch(error) {
-        if (/sign in|session expired|session is|account is unavailable/i.test(String(error))) showLogin();
+        if (/sign in|session expired|session is|account is unavailable|Proxmox VE is unreachable|Proxmox sign-in configuration/i.test(String(error))) showLogin();
         throw error;
       }
     }
@@ -285,7 +288,7 @@
     try {
       if(!native){const params=new URLSearchParams(location.search);if(params.has("code")||params.has("state")){const stored=sessionStorage.getItem("pbsgui-oidc");sessionStorage.removeItem("pbsgui-oidc");history.replaceState(null,"",location.pathname);const flow=stored?JSON.parse(stored):null;if(!flow || flow.state!==params.get("state") || flow.redirect_url!==location.origin || !Number.isFinite(flow.created) || Date.now()<flow.created || Date.now()-flow.created>600000)throw new Error("OpenID sign-in state is missing or expired. Start sign-in again.");await api("/api/session",{method:"POST",body:JSON.stringify({action:"openid_finish",state:flow.state,code:params.get("code"),redirect_url:flow.redirect_url})});}}
       const state=await (await api("/api/session")).json();provider=state.provider||null;window.pbsgui.provider=provider;
-      if(provider?.enabled){const select=document.getElementById("app-realm");select.replaceChildren();for(const realm of provider.realms||[]){const option=document.createElement("option");option.value=realm.realm;option.textContent=`${realm.realm} (${realm.type})`;select.append(option);}const local=document.createElement("option");local.value="";local.textContent="Local admin recovery";select.append(local);select.onchange=()=>{mfaChallenge=null;document.getElementById("app-login-password").value="";showLogin();};}
+      if(provider?.enabled){const select=document.getElementById("app-realm");select.replaceChildren();for(const realm of provider.realms||[]){const option=document.createElement("option");option.value=realm.realm;option.textContent=`${realm.realm} (${realm.type})`;select.append(option);}const local=document.createElement("option");local.value="";local.textContent="Local administrator (password or recovery token)";select.append(local);select.onchange=()=>{mfaChallenge=null;document.getElementById("app-login-password").value="";showLogin();};}
       if (state.authenticated && state.user) {window.pbsgui.user=state.user;document.body.classList.remove("app-locked");firstLogin();}else{initialized=state.initialized!==false;showLogin();} }
     catch (error) { document.getElementById("web-login-error").textContent=String(error);showLogin(); }
   });

@@ -1,7 +1,8 @@
 # Complete terminal interface
 
 
-Core 13 supports [Proxmox VE sign-in and one-use local admin recovery](PROXMOX-AUTH.md).
+Core 15 retains [local administrator recovery alongside Proxmox sign-in](PROXMOX-AUTH.md)
+and adds [encrypted configuration download, scheduled PBS copies and restore](CONFIGURATION-BACKUP.md).
 Use `pbsgui-cli admin-token` locally from an elevated terminal to generate a token.
 See also [SQL-host backup services](SERVICE.md) and
 [native SQL staging, restricted credentials and agent-free Always On](SQL-CREDENTIALS.md).

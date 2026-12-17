@@ -39,6 +39,13 @@ pub struct Cli {
 pub enum Command {
     /// Generate a one-use local admin token. Requires an elevated local terminal.
     AdminToken,
+    /// Export, inspect, restore or schedule password-encrypted application configuration backups.
+    Configuration {
+        #[arg(long)]
+        recovery_password_file: Option<PathBuf>,
+        #[command(subcommand)]
+        action: Configuration,
+    },
     /// Configure Proxmox VE authentication and application roles.
     Proxmox {
         #[command(subcommand)]
@@ -122,6 +129,12 @@ pub enum Command {
 
 #[derive(Subcommand)]
 pub enum Proxmox {
+    /// Permanently update the certificate pin for the existing provider.
+    Trust {
+        endpoint: String,
+        #[arg(long)]
+        sha256: String,
+    },
     Show,
     Preview {
         endpoint: String,
@@ -135,6 +148,25 @@ pub enum Proxmox {
         username: String,
         #[arg(value_parser=["admin","config","read_only"])]
         role: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Configuration {
+    Export {
+        output: PathBuf,
+    },
+    Inspect {
+        file: PathBuf,
+    },
+    Restore {
+        file: PathBuf,
+        #[arg(long)]
+        resume_schedules: bool,
+    },
+    /// Create a configuration backup job from a JSON Job document.
+    Schedule {
+        job_file: PathBuf,
     },
 }
 

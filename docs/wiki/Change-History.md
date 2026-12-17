@@ -3,6 +3,14 @@
 These changes are available on [{{branch}}]({{repo}}/tree/{{branch}}).
 This page describes implementation and test evidence, not a production deployment.
 
+Core 15 fixes nested SQL resource extraction in graphical installers and adds a
+native extraction regression. Saved local Admin passwords work after joining
+Proxmox, with offline console verification, input-mode repair and an elevated
+local-admin reset command. Proxmox certificate rotation persists the accepted pin
+without recreating reader credentials or role mappings. Password-encrypted
+configuration recovery files support download, scheduled PBS copies and staged
+restore of settings, credentials, certificate identities and backup encryption keys.
+
 Core 14 corrects server-level permission checks in SQL credential provisioning,
 readiness and native metadata access. Discovered Always On replicas prompt to add
 the endpoint and pin its displayed certificate; accepting reruns preview. Blocked

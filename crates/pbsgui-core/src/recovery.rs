@@ -133,12 +133,17 @@ pub fn provider_configured() -> bool {
         .exists()
 }
 pub fn console_login(username: &str, password: &str) -> anyhow::Result<crate::accounts::User> {
+    console_login_using(&crate::accounts::Store::machine(), username, password)
+}
+pub fn console_login_using(
+    store: &crate::accounts::Store,
+    username: &str,
+    password: &str,
+) -> anyhow::Result<crate::accounts::User> {
     if username == "admin"
-        && crate::config::config_dir()
-            .join("admin-recovery.json")
-            .exists()
+        && store.recovery().exists()
+        && store.recovery().consume(username, password).is_ok()
     {
-        Recovery::machine().consume(username, password)?;
         return Ok(crate::accounts::User {
             username: "admin".into(),
             role: crate::accounts::Role::Admin,
@@ -147,8 +152,13 @@ pub fn console_login(username: &str, password: &str) -> anyhow::Result<crate::ac
             revision: 1,
         });
     }
-    ensure!(!provider_configured(),"Local passwords are disabled. Use Proxmox sign-in, or generate a local admin-token for offline recovery");
-    crate::accounts::Store::machine().verify(username, password)
+    let user = store.verify(username, password)?;
+    ensure!(
+        !store.directory().join("proxmox-auth.json").exists()
+            || user.role == crate::accounts::Role::Admin,
+        "Use Proxmox sign-in; only local administrators remain available for recovery"
+    );
+    Ok(user)
 }
 pub fn require_os_admin() -> anyhow::Result<()> {
     #[cfg(windows)]
@@ -187,6 +197,40 @@ pub fn require_os_admin() -> anyhow::Result<()> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn permanent_local_admin_works_when_provider_is_broken_and_an_old_token_exists() {
+        use crate::accounts::{Role, Store};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("users.json"));
+        let setup = store.setup_key().unwrap();
+        store
+            .bootstrap(&setup, "admin", "fixture admin password")
+            .unwrap();
+        store
+            .save(
+                "operator",
+                Role::Config,
+                true,
+                Some("fixture operator password"),
+            )
+            .unwrap();
+        std::fs::write(
+            dir.path().join("proxmox-auth.json"),
+            "broken provider certificate configuration",
+        )
+        .unwrap();
+        store.recovery().generate().unwrap();
+        assert_eq!(
+            super::console_login_using(&store, "admin", "fixture admin password")
+                .unwrap()
+                .role,
+            Role::Admin
+        );
+        assert!(super::console_login_using(&store, "admin", "wrong password").is_err());
+        assert!(
+            super::console_login_using(&store, "operator", "fixture operator password").is_err()
+        );
+    }
     use super::*;
     #[test]
     fn token_is_hashed_single_use_and_rotation_revokes_old_session() {

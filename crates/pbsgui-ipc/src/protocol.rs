@@ -36,6 +36,8 @@ pub enum SqlBackupType {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JobSource {
+    /// Password-encrypted PBSGui settings, credentials and encryption keys.
+    Configuration,
     /// Files and folders on disk.
     Files {
         sources: Vec<String>,
@@ -640,6 +642,24 @@ impl std::fmt::Debug for DestCredentials {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
 pub enum Request {
+    BackupConfiguration {
+        password: String,
+    },
+    InspectConfigurationBackup {
+        data: String,
+        password: String,
+    },
+    RestoreConfiguration {
+        data: String,
+        password: String,
+        confirmed: bool,
+        #[serde(default)]
+        resume_schedules: bool,
+    },
+    SaveConfigurationJob {
+        job: Job,
+        password: Option<String>,
+    },
     SqlProvisionPreview {
         plan: SqlProvisionPlan,
         provision: SqlTemporaryCredentials,
@@ -675,6 +695,11 @@ pub enum Request {
     GetProxmoxAuth,
     PreviewProxmoxCertificate {
         endpoint: String,
+    },
+    TrustProxmoxCertificate {
+        endpoint: String,
+        sha256: String,
+        confirmed: bool,
     },
     JoinProxmox {
         endpoint: String,
@@ -991,6 +1016,9 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
+    ConfigurationBackup {
+        view: serde_json::Value,
+    },
     SqlProvisionPreview {
         view: serde_json::Value,
     },
@@ -1140,6 +1168,7 @@ impl Reply {
                 | Reply::SqlPending { .. }
                 | Reply::AuthStatus { .. }
                 | Reply::ProxmoxAuth { .. }
+                | Reply::ConfigurationBackup { .. }
                 | Reply::AuthSession { .. }
                 | Reply::AuthUser { .. }
                 | Reply::Users { .. }

@@ -292,6 +292,8 @@ Section Install
   File "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
   {{#each resources}}
+  ${GetParent} "$PLUGINSDIR\payload\{{this.[1]}}" $0
+  CreateDirectory "$0"
   File "/oname={{this.[1]}}" "{{no-escape @key}}"
   {{/each}}
   ${If} $Operation == "Uninstall"
@@ -427,6 +429,7 @@ Section Uninstall
   Delete "$INSTDIR\CLI.md"
   Delete "$INSTDIR\LOCAL-ACCOUNTS.md"
   Delete "$INSTDIR\SQL-CREDENTIALS.md"
+  Delete "$INSTDIR\CONFIGURATION-BACKUP.md"
   Delete "$INSTDIR\SERVICE.md"
   Delete "$INSTDIR\New-PBSGuiSqlCredentialScript.ps1"
   Delete "$INSTDIR\sql-metadata\metadata-state.sql"

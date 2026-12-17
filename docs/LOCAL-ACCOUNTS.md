@@ -4,10 +4,11 @@ In local-password mode, web, desktop and CLI require a PBSGui username and passw
 permissions remain an additional restriction. The engine service and saved
 scheduler continue unattended; user sessions authorize interactive operations.
 
-Core 13 can instead use [Proxmox VE users and realms](PROXMOX-AUTH.md). After
-joining, local passwords and existing local password sessions are disabled.
-The only local fallback is `admin` with a CLI-generated, single-use recovery token.
-The remaining instructions on this page describe local-password mode.
+Core 13 can instead use [Proxmox VE users and realms](PROXMOX-AUTH.md). Core 15
+retains saved local Admin passwords after joining, including when Proxmox or its
+certificate is unavailable. Non-Admin local accounts use Proxmox after joining.
+One-use `admin-token` recovery remains available. An elevated local administrator
+can create/reset a permanent account with `pbsgui-config local-admin`.
 
 On first use, enter the existing access key, then create the master administrator.
 The key alone cannot open application data. For a CLI-only installation or a lost

@@ -85,6 +85,9 @@ fn password_hash(password: &str) -> anyhow::Result<String> {
         .map_err(|_| anyhow::anyhow!("Could not hash password"))
 }
 impl Store {
+    pub fn directory(&self) -> &std::path::Path {
+        self.path.parent().expect("account store has a directory")
+    }
     pub fn recovery(&self) -> crate::recovery::Recovery {
         crate::recovery::Recovery::at(self.path.with_file_name("admin-recovery.json"))
     }

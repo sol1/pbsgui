@@ -270,10 +270,19 @@ pub async fn run_job_kind(
     sql_run: SqlRun,
     events: Sender<Reply>,
 ) -> anyhow::Result<RunReport> {
+    let claim = {
+        let _configuration = crate::configuration::GATE.read().await;
+        if crate::configuration::restore_pending() {
+            return Ok(RunReport::plain(
+                "paused: configuration restore is staged; restart the engine to apply it",
+            ));
+        }
+        try_claim_run(&job.id)
+    };
     // One run per job at a time: skip (don't fail) if a run is already in flight,
     // so a manual trigger during a scheduled run cannot collide on the PBS group.
     // Held for the whole run; released when `_guard` drops.
-    let (_guard, cancel) = match try_claim_run(&job.id) {
+    let (_guard, cancel) = match claim {
         Some(c) => c,
         None => {
             let _ = events
@@ -379,6 +388,7 @@ async fn notify_outcome(job: &Job, sql_run: SqlRun, outcome: &anyhow::Result<Out
             databases,
         ),
         JobSource::Files { .. } => ("file backup", &[]),
+        JobSource::Configuration => ("configuration backup", &[]),
     };
     notify::job_finished(notify::JobOutcome {
         job_name: &job.name,
@@ -444,6 +454,51 @@ async fn do_backup(
     cancel: &CancellationToken,
 ) -> anyhow::Result<Outcome> {
     match (&job.source, &job.destination) {
+        (
+            JobSource::Configuration,
+            JobDestination::Pbs {
+                server_id,
+                backup_id,
+            },
+        ) => {
+            let password = secrets::get(&crate::configuration::password_key(&job.id))?
+                .ok_or_else(|| anyhow::anyhow!("Configuration recovery password is not stored"))?;
+            let data = tokio::task::spawn_blocking(move || crate::configuration::export(&password))
+                .await??;
+            let mut archive = tar::Builder::new(Vec::new());
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o600);
+            header.set_mtime(unix_now() as u64);
+            header.set_cksum();
+            archive.append_data(&mut header, "configuration.pbsgui", data.as_bytes())?;
+            let bytes = archive.into_inner()?;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = tx.send((
+                "catalog.json.blob".into(),
+                serde_json::to_vec(&vec![FileInfo {
+                    path: "configuration.pbsgui".into(),
+                    size: data.len() as u64,
+                }])?,
+            ));
+            let params = pbs_session_params(server_id, backup_id, "host", unix_now())?;
+            let stats = backup_dynamic_reader(
+                &params,
+                ARCHIVE_NAME,
+                true,
+                job.compress,
+                std::io::Cursor::new(bytes.clone()),
+                bytes.len() as u64,
+                Some(rx),
+                enckey::for_job(job)?,
+                progress_reporter(events.clone(), job.id.clone()),
+            )
+            .await?;
+            Ok(("Backed up password-encrypted PBSGui configuration, credentials and encryption keys".into(),Some(stats),false))
+        }
+        (JobSource::Configuration, JobDestination::Folder { .. }) => {
+            anyhow::bail!("Scheduled configuration backups require a PBS destination")
+        }
         (
             JobSource::Files {
                 sources, excludes, ..
@@ -863,7 +918,10 @@ fn job_pbs_groups(job: &Job) -> Vec<(String, String)> {
         JobDestination::Folder { .. } => return Vec::new(),
     };
     match &job.source {
-        JobSource::Files { .. } => vec![(backup_id.clone(), "the file backups".to_string())],
+        JobSource::Files { .. } | JobSource::Configuration => vec![(
+            backup_id.clone(),
+            "the file/configuration backups".to_string(),
+        )],
         JobSource::Sql {
             databases,
             protection,

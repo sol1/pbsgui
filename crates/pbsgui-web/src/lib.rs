@@ -41,6 +41,8 @@ struct Cli {
 enum Command {
     /// Generate a single-use local admin token, valid for ten minutes. Run elevated.
     AdminToken,
+    /// Create or reset a permanent local administrator. Requires local Windows administration.
+    LocalAdmin,
     /// Validate local service configuration without opening application data or changing services.
     CheckConfig,
     /// Print the initial master-setup key locally; unavailable after claiming.
@@ -135,6 +137,7 @@ pub enum ServiceAction {
 }
 
 pub async fn cli(config_console: bool) -> anyhow::Result<()> {
+    pbsgui_core::console::prepare()?;
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("PBSGUI_LOG")
@@ -163,6 +166,38 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         eprintln!("Deployment: {}", deployment_version());
     }
     let accounts = pbsgui_core::accounts::Store::at(path.with_file_name("users.json"));
+    if matches!(&command, Command::LocalAdmin) {
+        pbsgui_core::recovery::require_os_admin()?;
+        let name = args.username.as_deref().unwrap_or("admin");
+        let password = if let Some(file) = args.password_file.as_ref() {
+            let bytes = std::fs::read(file)?;
+            anyhow::ensure!(bytes.len() <= 1024, "Password file too large");
+            String::from_utf8(bytes)?
+                .trim_end_matches(['\r', '\n'])
+                .to_owned()
+        } else {
+            let password = rpassword::prompt_password(
+                "New permanent local administrator password (12+ characters): ",
+            )?;
+            anyhow::ensure!(
+                password == rpassword::prompt_password("Confirm local administrator password: ")?,
+                "Passwords do not match"
+            );
+            password
+        };
+        if accounts.initialized()? {
+            accounts.save(
+                name,
+                pbsgui_core::accounts::Role::Admin,
+                true,
+                Some(&password),
+            )?;
+        } else {
+            accounts.bootstrap(&accounts.setup_key()?, name, &password)?;
+        }
+        println!("Local administrator {name} saved. This account remains available when Proxmox or its certificate is unavailable.");
+        return Ok(());
+    }
     let machine_action = matches!(
         &command,
         Command::Serve | Command::Service { .. } | Command::CheckConfig
@@ -199,7 +234,7 @@ pub async fn cli(config_console: bool) -> anyhow::Result<()> {
         eprintln!("Signed in: {} ({:?})", user.username, user.role);
     }
     match command {
-        Command::AdminToken => unreachable!(),
+        Command::AdminToken | Command::LocalAdmin => unreachable!(),
         Command::CheckConfig => {
             Config::load(&path)?.validate()?;
             println!("Local service configuration is valid.");
@@ -378,7 +413,8 @@ async fn config_sign_in(
                 io::stdin().is_terminal(),
                 "Supply --username and --password-file"
             );
-            prompt("Application username", "")?
+            println!("Use a saved local administrator, or user@realm for Proxmox sign-in.");
+            prompt("Application username", "admin")?
         }
     };
     let password = match password_file {
@@ -394,12 +430,8 @@ async fn config_sign_in(
             rpassword::prompt_password("Application password: ")?
         }
     };
-    if name == "admin"
-        && pbsgui_core::config::config_dir()
-            .join("admin-recovery.json")
-            .exists()
-    {
-        return pbsgui_core::recovery::console_login(&name, &password);
+    if !name.contains('@') {
+        return pbsgui_core::recovery::console_login_using(accounts, &name, &password);
     }
     if pbsgui_core::recovery::provider_configured() {
         use pbsgui_ipc::{Reply, Request};
@@ -478,6 +510,7 @@ fn show_certificate(config: &Config, path: &std::path::Path) -> anyhow::Result<(
 }
 
 fn prompt(label: &str, current: &str) -> anyhow::Result<String> {
+    pbsgui_core::console::prepare()?;
     print!("{label} [{current}]: ");
     io::stdout().flush()?;
     let mut answer = String::new();

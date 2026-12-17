@@ -212,18 +212,22 @@ pub(crate) async fn job(client: &Client, existing: Option<Job>) -> anyhow::Resul
         compress: true,
     });
     job.name = required("Job name", &job.name)?;
-    println!("Source: 1 Files and folders  2 SQL databases");
+    println!("Source: 1 Files and folders  2 SQL databases  3 PBSGui configuration (Admin)");
     let kind = number(
         "Source",
         if matches!(job.source, JobSource::Sql { .. }) {
             2
+        } else if matches!(job.source, JobSource::Configuration) {
+            3
         } else {
             1
         },
         1,
-        2,
+        3,
     )?;
-    job.source = if kind == 1 {
+    job.source = if kind == 3 {
+        JobSource::Configuration
+    } else if kind == 1 {
         let (sources, excludes, change_detection) = match &job.source {
             JobSource::Files {
                 sources,
@@ -399,7 +403,11 @@ pub(crate) async fn job(client: &Client, existing: Option<Job>) -> anyhow::Resul
         Schedule::Manual
     };
     job.compress = yes("Compress backup?", job.compress)?;
-    job.encrypted = yes("Encrypt backup?", job.encrypted)?;
+    job.encrypted = if matches!(job.source, JobSource::Configuration) {
+        false
+    } else {
+        yes("Encrypt backup?", job.encrypted)?
+    };
     document(&job, false)?;
     if !confirm("Save this job?")? {
         return Ok(());
@@ -428,7 +436,21 @@ pub(crate) async fn job(client: &Client, existing: Option<Job>) -> anyhow::Resul
             _ => bail!("engine did not return key status"),
         }
     }
-    client.execute(Request::SaveJob { job }).await?;
+    if matches!(job.source, JobSource::Configuration) {
+        let password = crate::hidden("Recovery password (blank keeps an existing job's password)")?
+            .filter(|v| !v.is_empty());
+        if let Some(password) = &password {
+            anyhow::ensure!(
+                crate::hidden("Confirm recovery password")?.as_deref() == Some(password.as_str()),
+                "Recovery passwords do not match"
+            );
+        }
+        client
+            .execute(Request::SaveConfigurationJob { job, password })
+            .await?;
+    } else {
+        client.execute(Request::SaveJob { job }).await?;
+    }
     Ok(())
 }
 
@@ -1047,7 +1069,7 @@ async fn restore(client: &Client) -> anyhow::Result<()> {
     let job = choose_job(client).await?;
     let job_id = job.id;
     let request = match job.source {
-        JobSource::Files { .. } => {
+        JobSource::Files { .. } | JobSource::Configuration => {
             client.display(
                 &client
                     .query(Request::ListSnapshots {

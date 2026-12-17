@@ -124,6 +124,7 @@ fn run_service_loop() -> anyhow::Result<()> {
     // service, then re-harden on every start.
     let result = (|| -> anyhow::Result<()> {
         crate::config::ensure_dirs()?;
+        crate::configuration::apply_pending()?;
         let runtime = tokio::runtime::Runtime::new()?;
         status_handle.set_service_status(ServiceStatus {
             service_type: SERVICE_TYPE,
