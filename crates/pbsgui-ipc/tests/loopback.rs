@@ -14,6 +14,7 @@ async fn demo_handler(request: Request, mut responder: Responder) {
         | Request::AuthProxmox { .. }
         | Request::GetProxmoxAuth
         | Request::PreviewProxmoxCertificate { .. }
+        | Request::TrustProxmoxCertificate { .. }
         | Request::JoinProxmox { .. }
         | Request::SetProxmoxRole { .. }
         | Request::AuthUnlock { .. }
@@ -29,8 +30,12 @@ async fn demo_handler(request: Request, mut responder: Responder) {
         | Request::SqlProvisionPreview { .. }
         | Request::SqlProvisionApply { .. }
         | Request::CheckSqlBackup { .. }
-        | Request::ListSqlPending => {
-            responder.send(&Reply::Error{message:"Transport-only fixture: authentication/native SQL uses engine-boundary tests".into()}).await.unwrap();
+        | Request::ListSqlPending
+        | Request::BackupConfiguration { .. }
+        | Request::InspectConfigurationBackup { .. }
+        | Request::RestoreConfiguration { .. }
+        | Request::SaveConfigurationJob { .. } => {
+            responder.send(&Reply::Error{message:"Transport-only fixture: authentication, native SQL and configuration use engine-boundary tests".into()}).await.unwrap();
         }
         Request::Ping => {
             let _ = responder.send(&Reply::Pong).await;
