@@ -33,9 +33,10 @@
         <button id="sqln-load" type="button">Read identity and databases</button>
         <div id="sqln-dbchoices"></div>
         <button id="sqln-preview" type="button">Preview credential creation and grants</button>
-        <p>Review discovered replica ports and certificates before previewing again. Each endpoint is separate from the anchor certificate.</p>
+        <p>Discovered replicas prompt you to add the endpoint and trust its displayed certificate. Accepting reruns the preview automatically.</p>
         <label><input id="sqln-confirm" type="checkbox"> I reviewed the SQL grants, replica endpoints and staging permissions. Create this new account.</label>
         <button id="sqln-apply" type="button" disabled>Create required credentials</button>
+        <p id="sqln-status" role="status" aria-live="polite"></p>
         <button id="sqln-clear" type="button">Clear temporary credentials</button>
       </details>
       <pre id="sqln-output" role="status" style="white-space:pre-wrap"></pre>
@@ -47,7 +48,22 @@
   }
   const lines = id => $(id).value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const output = value => { $("sqln-output").textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2); };
-  function invalidate() { revision++; preview = null; $("sqln-confirm").checked = false; $("sqln-apply").disabled = true; }
+  function invalidate() { revision++; preview = null; $("sqln-confirm").checked = false; $("sqln-confirm").disabled = true; $("sqln-apply").disabled = true; $("sqln-status").textContent = "Preview credential creation and grants before confirming this account."; }
+  function previewStatus(view, discover) {
+    const reasons = [];
+    if (discover) reasons.push("Choose the backup databases, then click Preview credential creation and grants.");
+    else if (!view.databases?.length) reasons.push("Select at least one backup database, then preview again.");
+    for (const target of view.targets || []) {
+      const server = target.server;
+      if (target.login_exists) reasons.push(`${server}: login ${view.login_name || "with this name"} already exists. Choose a new, unused backup login name; existing accounts are never overwritten.`);
+      if (!target.can_provision) reasons.push(`${server}: the temporary provisioning identity lacks CONTROL SERVER. Use a temporary administrator with the required provisioning permissions.`);
+      if (!target.mixed_mode && $("sqln-runtime").value === "sql_login") reasons.push(`${server}: SQL logins are unavailable in Windows-only mode. Select an existing dedicated Windows account.`);
+      for (const db of target.databases || []) if (!db.can_grant) reasons.push(`${server}: the temporary provisioning identity lacks CONTROL on ${db.database}. Use an administrator with permission on that database.`);
+    }
+    if (view.unreviewed_replicas?.length) reasons.push(`Discovered replicas (${view.unreviewed_replicas.map(r => r.server).join(", ")}) still need approval. Preview again to add and trust them when prompted.`);
+    if (view.can_apply === true && !discover) return "Preview passed. Tick the review confirmation above to enable Create required credentials.";
+    return `Creation is blocked. ${reasons.join(" ") || "The preview did not approve creation. Review the preview details below and preview again after resolving the reported requirements."}`;
+  }
   function temporary() {
     const kind = $("sqln-admin-kind").value;
     if (kind === "integrated") return {auth:{kind},password:null};
@@ -95,18 +111,38 @@
     });
   }
   async function work(task) { try {await task();} catch(e) {output(String(e));} }
-  async function review(discover) {
+  async function review(discover, prompted = new Set()) {
     invalidate(); const generation=revision;
+    $("sqln-status").textContent="Checking provisioning requirements…";
     output("Reading SQL identity and effective provisioning permissions…");
-    const view=await invoke("sql_provision_preview",{plan:plan(discover),provision:temporary()});
+    let view,reviewedPlan;
+    try { reviewedPlan=plan(discover); view=await invoke("sql_provision_preview",{plan:reviewedPlan,provision:temporary()}); }
+    catch(e) { if(generation===revision)$("sqln-status").textContent="Preview failed. Resolve the error below, then preview again."; throw e; }
     if(generation!==revision)return;
-    for(const found of view.unreviewed_replicas||[]) if(!replicas.some(r=>r.server.toLowerCase()===found.server.toLowerCase())) replicas.push(found);
+    for(const found of view.unreviewed_replicas||[]) {
+      const server=found.server,port=found.port??1433,key=`${server.toLowerCase()}:${port}`;
+      if(prompted.has(key)||replicas.some(r=>r.server.toLowerCase()===server.toLowerCase()))continue;
+      prompted.add(key);
+      let certificate;
+      $("sqln-status").textContent=`Reading the certificate for discovered replica ${server}:${port}…`;
+      try { certificate=await invoke("preview_sql_certificate",{server,port}); }
+      catch(e) { if(generation!==revision)return; $("sqln-status").textContent=`Could not read the certificate for ${server}:${port}. Check its port and connectivity, or add the endpoint manually, then preview again.`; throw e; }
+      if(generation!==revision)return;
+      if(!/^[a-f0-9]{64}$/i.test(certificate.sha256))throw new Error(`No valid certificate fingerprint was returned for ${server}:${port}.`);
+      if(window.confirm(`Discovered SQL replica ${server}:${port}.\n\nSubject: ${certificate.subject}\nIssuer: ${certificate.issuer}\nValid from: ${certificate.not_before}\nValid until: ${certificate.not_after}\nSHA-256: ${certificate.sha256}\n\nAdd this replica to this connection and trust this exact certificate?`)) {
+        replicas.push({...found,port,trust_server_certificate:{sha256:certificate.sha256}});
+        invalidate();renderReplicas();
+        return review(discover,prompted);
+      }
+    }
     renderReplicas();
     if(discover){
       const selected=new Set(lines("sqln-databases")); const area=$("sqln-dbchoices");area.replaceChildren();
       for(const db of view.available_databases||[]){const label=document.createElement("label"),input=document.createElement("input");input.type="checkbox";input.checked=selected.has(db);input.onchange=()=>{const values=new Set(lines("sqln-databases"));input.checked?values.add(db):values.delete(db);$("sqln-databases").value=[...values].join("\n");invalidate();};label.append(input,document.createTextNode(db));area.append(label);}
     }
-    output(view); preview=view.can_apply?{token:view.preview_token,plan:plan(false),revision}:null;
+    output(view); preview=view.can_apply===true&&!discover?{token:view.preview_token,plan:reviewedPlan,revision}:null;
+    $("sqln-confirm").disabled=!preview;
+    $("sqln-status").textContent=previewStatus(view,discover);
   }
   section.addEventListener("input", event=>{if(event.target.id!=="sqln-confirm")invalidate();});
   for(const id of ["sqlc-server","sqlc-port","sqlc-name","sqlc-trust"])$(id).addEventListener("input",invalidate);
@@ -117,7 +153,10 @@
   $("sqln-add-replica").onclick=()=>{replicas.push({server:"",port:1433,trust_server_certificate:null});invalidate();renderReplicas();};
   $("sqln-load").onclick=()=>work(()=>review(true));
   $("sqln-preview").onclick=()=>work(()=>review(false));
-  $("sqln-confirm").onchange=()=>$("sqln-apply").disabled=!$("sqln-confirm").checked||!preview;
+  $("sqln-confirm").onchange=()=>{
+    $("sqln-apply").disabled=!$("sqln-confirm").checked||!preview;
+    if(preview)$("sqln-status").textContent=$("sqln-confirm").checked?"Ready to create the reviewed account. Click Create required credentials.":"Preview passed. Tick the review confirmation above to enable Create required credentials.";
+  };
   function clear(){invalidate();for(const id of ["sqln-admin-pass","sqln-runtime-pass"])$(id).value="";}
   $("sqln-clear").onclick=()=>{clear();output("Temporary credentials cleared.");};
   $("sqln-apply").onclick=()=>work(async()=>{

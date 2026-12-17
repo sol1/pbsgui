@@ -48,7 +48,7 @@ pub async fn check(
         scalar_i32(&mut client, "SELECT IS_SRVROLEMEMBER('sysadmin')").await == Some(1);
     let control = scalar_i32(
         &mut client,
-        "SELECT HAS_PERMS_BY_NAME(NULL,'SERVER','CONTROL SERVER')",
+        "SELECT HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER')",
     )
     .await
         == Some(1);

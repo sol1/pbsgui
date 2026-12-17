@@ -84,3 +84,11 @@ Local admin uses a CLI-generated, ten-minute, single-use recovery token. Joining
 disables permanent local passwords and existing local password sessions. Web
 OpenID redirects use bound state; desktop/CLI OpenID and browser-bound security
 keys can use fully authenticated Proxmox tickets. Run normal verification gates.
+
+## Core 14
+
+Correct server-level permission checks so capable temporary administrators can
+provision restricted SQL credentials. Prompt to add discovered Always On replicas
+and trust their displayed certificates, then rerun preview automatically. Explain
+creation blockers beside the button and retain explicit final review. Publish
+the normal installer and ZIP variants with all CI and release package gates.

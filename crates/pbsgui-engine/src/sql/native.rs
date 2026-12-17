@@ -184,7 +184,7 @@ pub async fn module(
     parameters: &[(&str, String)],
 ) -> anyhow::Result<Vec<Vec<tiberius::Row>>> {
     let object = format!("master.dbo.{name}");
-    let query=format!("SELECT CAST(CASE WHEN OBJECT_ID({},'P') IS NULL THEN 0 ELSE 1 END AS int) AS available,CAST(HAS_PERMS_BY_NAME(NULL,'SERVER','CONTROL SERVER') AS int) AS legacy_admin",literal(&object));
+    let query=format!("SELECT CAST(CASE WHEN OBJECT_ID({},'P') IS NULL THEN 0 ELSE 1 END AS int) AS available,CAST(HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER') AS int) AS legacy_admin",literal(&object));
     let row = client
         .simple_query(query)
         .await?
