@@ -16,6 +16,19 @@ transaction-log capability, review the identity, grants and discovered replica
 endpoints, then confirm creation. The CLI offers `sql credentials CONNECTION_ID`
 and its SQL menu offers the same guided operation.
 
+After a successful preview, tick the review confirmation to enable **Create
+required credentials**. If creation remains blocked, the message beside the
+button identifies existing login names, insufficient temporary administrator
+permissions, Windows-only authentication, or replicas that still need review.
+Resolve those requirements and preview again. Editing the setup requires a new
+preview and confirmation; existing logins are never overwritten.
+
+When preview discovers another Always On replica, it reads the endpoint's
+certificate and prompts to add the replica and trust that exact fingerprint.
+Accepting adds it to the same connection and reruns preview automatically.
+Declining keeps creation blocked until the replica is reviewed. Each prompt
+shows the server, port, certificate identity, validity dates and SHA-256.
+
 Desktop/CLI first use the invoking Windows user, through a helper process running
 as that user. The preview shows the actual SQL identity. If that identity lacks
 permission, enter temporary SQL or Windows administrator credentials. Browser

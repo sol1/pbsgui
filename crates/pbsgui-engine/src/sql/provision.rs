@@ -130,7 +130,7 @@ async fn preview_inner(
     let known = targets(plan);
     for target in &known {
         let mut client = login(target, creds, invoker).await?;
-        let query=format!("SELECT SUSER_SNAME() AS identity_name,CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)) AS product_version,CAST(SERVERPROPERTY('IsIntegratedSecurityOnly') AS int) AS windows_only,CAST(HAS_PERMS_BY_NAME(NULL,'SERVER','CONTROL SERVER') AS int) AS can_provision,CAST(CASE WHEN SUSER_ID({}) IS NULL THEN 0 ELSE 1 END AS int) AS login_exists",literal(plan.windows_account.as_deref().unwrap_or(&plan.login_name)));
+        let query=format!("SELECT SUSER_SNAME() AS identity_name,CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)) AS product_version,CAST(SERVERPROPERTY('IsIntegratedSecurityOnly') AS int) AS windows_only,CAST(HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER') AS int) AS can_provision,CAST(CASE WHEN SUSER_ID({}) IS NULL THEN 0 ELSE 1 END AS int) AS login_exists",literal(plan.windows_account.as_deref().unwrap_or(&plan.login_name)));
         let row = rows(&mut client, query)
             .await?
             .into_iter()
