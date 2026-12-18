@@ -29,7 +29,229 @@ const SQL_BACKUP_TYPE: &str = "host";
 
 /// Handle one IPC request against the shared job store.
 pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Responder) {
+    if let Err(error) = protect_pending(&store, &request) {
+        let _ = responder
+            .send(&Reply::Error {
+                message: format!("{error:#}"),
+            })
+            .await;
+        return;
+    }
     match request {
+        Request::BackupConfiguration { password } => {
+            let result =
+                tokio::task::spawn_blocking(move || crate::configuration::export(&password)).await;
+            let reply = match result {
+                Ok(Ok(data)) => Reply::ConfigurationBackup {
+                    view: serde_json::json!({"data":data,"filename":format!("pbsgui-configuration-{}.pbsgui",unix_now())}),
+                },
+                Ok(Err(e)) => Reply::Error {
+                    message: format!("{e:#}"),
+                },
+                Err(e) => Reply::Error {
+                    message: e.to_string(),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
+        Request::InspectConfigurationBackup { data, password } => {
+            let result = tokio::task::spawn_blocking(move || {
+                crate::configuration::inspect(&data, &password)
+            })
+            .await;
+            let reply = match result {
+                Ok(Ok(view)) => Reply::ConfigurationBackup { view },
+                Ok(Err(e)) => Reply::Error {
+                    message: format!("{e:#}"),
+                },
+                Err(e) => Reply::Error {
+                    message: e.to_string(),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
+        Request::RestoreConfiguration {
+            data,
+            password,
+            confirmed,
+            resume_schedules,
+        } => {
+            let result = crate::configuration::stage(data, password, confirmed, resume_schedules);
+            let _=responder.send(&result.map(|_|Reply::Finished{success:true,message:"Configuration restore staged. Restart the engine and web services to apply. A password-encrypted rollback copy is saved as configuration-before-restore.pbsgui.".into()}).unwrap_or_else(|e|Reply::Error{message:format!("{e:#}")})).await;
+        }
+        Request::SaveConfigurationJob { job, password } => {
+            static SAVE_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            let _guard = SAVE_GATE.lock().await;
+            let id = job.id.clone();
+            let result = (|| -> anyhow::Result<()> {
+                if let Some(error) = store.load_error() {
+                    anyhow::bail!("{error}");
+                }
+                anyhow::ensure!(
+                    matches!(job.source, JobSource::Configuration),
+                    "Expected a configuration backup job"
+                );
+                crate::scheduler::validate_job(&job)?;
+                backup::validate_pbs_groups(&job, &store.list())?;
+                let key = crate::configuration::password_key(&id);
+                let previous = secrets::get(&key)?;
+                let old_job = store.get(&id);
+                let changed = password.is_some();
+                if let Some(password) = password {
+                    anyhow::ensure!(
+                        (12..=256).contains(&password.len()),
+                        "Recovery password must be 12–256 bytes"
+                    );
+                    secrets::set(&key, &password)?;
+                }
+                anyhow::ensure!(
+                    secrets::get(&key)?.is_some(),
+                    "Set a configuration recovery password first"
+                );
+                if let Err(error) = store.save_job(job) {
+                    if changed {
+                        if let Some(previous) = previous {
+                            secrets::set(&key, &previous)?;
+                        } else {
+                            secrets::delete(&key)?;
+                        }
+                    }
+                    if let Some(old_job) = old_job {
+                        let _ = store.save_job(old_job);
+                    } else {
+                        let _ = store.delete(&id);
+                    }
+                    return Err(error);
+                }
+                Ok(())
+            })();
+            let _ = responder.send(&saved_reply(id, result)).await;
+        }
+        request @ (Request::GetBackupServiceSetup
+        | Request::EnrollBackupService { .. }
+        | Request::RemoveBackupService { .. }
+        | Request::GetBackupServiceConfig { .. }
+        | Request::ConfigureBackupService { .. }) => {
+            let result = crate::relay::management::handle(request).await;
+            let _ = responder
+                .send(
+                    &result
+                        .map(|view| Reply::BackupServiceManagement { view })
+                        .unwrap_or_else(|e| Reply::Error {
+                            message: format!("{e:#}"),
+                        }),
+                )
+                .await;
+        }
+        Request::SqlProvisionPreview { plan, provision } => {
+            let result = crate::sql::provision::preview(&plan, &provision, false)
+                .await
+                .map(|view| Reply::SqlProvisionPreview { view });
+            let _ = responder
+                .send(&result.unwrap_or_else(|e| Reply::Error {
+                    message: format!("{e:#}"),
+                }))
+                .await;
+        }
+        Request::SqlProvisionApply {
+            plan,
+            provision,
+            preview_token,
+            confirmed,
+        } => {
+            let result = async {
+                if plan.repair_metadata {
+                    return crate::sql::provision::repair_metadata(
+                        &plan,
+                        &provision,
+                        &preview_token,
+                        confirmed,
+                        false,
+                    )
+                    .await;
+                }
+                connstore::sql_connections().ensure_writable()?;
+                let applied = crate::sql::provision::apply(
+                    &plan,
+                    &provision,
+                    &preview_token,
+                    confirmed,
+                    false,
+                )
+                .await?;
+                crate::sql::provision::save_applied(applied)
+            }
+            .await;
+            let _ = responder
+                .send(&result.unwrap_or_else(|e| Reply::Error {
+                    message: format!("{e:#}"),
+                }))
+                .await;
+        }
+        Request::CheckSqlBackup {
+            connection_id,
+            databases,
+        } => {
+            let result = async {
+                let connection = connstore::sql_connections()
+                    .get(&connection_id)
+                    .context("SQL connection not found")?;
+                let password = secrets::get(&connstore::sql_secret_key(&connection_id))?;
+                Ok::<_, anyhow::Error>(Reply::SqlChecks {
+                    checks: crate::sql::native::readiness(
+                        &connection,
+                        password.as_deref(),
+                        &databases,
+                    )
+                    .await,
+                })
+            }
+            .await;
+            let _ = responder
+                .send(&result.unwrap_or_else(|e| Reply::Error {
+                    message: format!("{e:#}"),
+                }))
+                .await;
+        }
+        Request::ListSqlPending => {
+            let result =
+                crate::sql::native::pending().map(|operations| Reply::SqlPending { operations });
+            let _ = responder
+                .send(&result.unwrap_or_else(|e| Reply::Error {
+                    message: format!("{e:#}"),
+                }))
+                .await;
+        }
+        Request::AuthStatus
+        | Request::GetTlsSettings
+        | Request::SaveTlsSettings { .. }
+        | Request::AuthProvider
+        | Request::AuthOpenIdStart { .. }
+        | Request::AuthOpenIdFinish { .. }
+        | Request::AuthProxmox { .. }
+        | Request::GetProxmoxAuth
+        | Request::PreviewProxmoxCertificate { .. }
+        | Request::JoinProxmox { .. }
+        | Request::TrustProxmoxCertificate { .. }
+        | Request::SetProxmoxRole { .. }
+        | Request::AuthUnlock { .. }
+        | Request::AuthLogin { .. }
+        | Request::AuthBootstrap { .. }
+        | Request::Authenticated { .. }
+        | Request::AuthWhoami
+        | Request::AuthLogout
+        | Request::ListUsers
+        | Request::SaveUser { .. }
+        | Request::DeleteUser { .. }
+        | Request::ChangePassword { .. } => {
+            let _ = responder
+                .send(&Reply::Error {
+                    message:
+                        "Authentication requests must use the application authentication boundary"
+                            .into(),
+                })
+                .await;
+        }
         Request::Ping => {
             let _ = responder.send(&Reply::Pong).await;
         }
@@ -49,6 +271,15 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             // Refuse a job whose PBS snapshot groups would collide with its own
             // or another job's (interleaved chains corrupt restore windows).
             let result = crate::scheduler::validate_job(&job)
+                .and_then(|()| {
+                    if matches!(job.source, JobSource::Configuration) {
+                        anyhow::ensure!(
+                            secrets::get(&crate::configuration::password_key(&job.id))?.is_some(),
+                            "Use configuration backup setup to set a recovery password first"
+                        );
+                    }
+                    Ok(())
+                })
                 .and_then(|()| backup::validate_pbs_groups(&job, &store.list()))
                 .and_then(|()| store.save_job(job));
             let _ = responder.send(&saved_reply(id, result)).await;
@@ -57,6 +288,7 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
         Request::DeleteJob { id } => {
             // Remove the job's encryption key too; nothing else references it.
             let _ = enckey::clear(&id);
+            let _ = secrets::delete(&crate::configuration::password_key(&id));
             let _ = responder.send(&deleted_reply(store.delete(&id))).await;
         }
 
@@ -137,16 +369,33 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             let _ = responder.send(&Reply::SqlInstances { instances }).await;
         }
 
+        Request::PreviewSqlCertificate { server, port } => {
+            let reply = match crate::sql::certificate::preview(&server, port).await {
+                Ok(certificate) => Reply::SqlCertificatePreview { certificate },
+                Err(error) => Reply::Error {
+                    message: format!("{error:#}"),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
         Request::ProbeSql {
             server,
             port,
             auth,
             password,
             connection_id,
+            trust_server_certificate,
         } => {
             let reply = match sql_password(password, connection_id.as_deref()) {
                 Ok(password) => {
-                    match crate::sql::probe::probe(&server, port, &auth, password.as_deref()).await
+                    match crate::sql::probe::probe(
+                        &server,
+                        port,
+                        &auth,
+                        password.as_deref(),
+                        trust_server_certificate.as_ref(),
+                    )
+                    .await
                     {
                         Ok(probe) => Reply::SqlProbe { probe },
                         Err(e) => Reply::Error {
@@ -167,11 +416,18 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             auth,
             password,
             connection_id,
+            trust_server_certificate,
         } => {
             let reply = match sql_password(password, connection_id.as_deref()) {
                 Ok(password) => Reply::SqlChecks {
-                    checks: crate::sql::check::check(&server, port, &auth, password.as_deref())
-                        .await,
+                    checks: crate::sql::check::check(
+                        &server,
+                        port,
+                        &auth,
+                        password.as_deref(),
+                        trust_server_certificate.as_ref(),
+                    )
+                    .await,
                 },
                 Err(e) => Reply::Error {
                     message: format!("{e:#}"),
@@ -200,6 +456,7 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             let _ = responder.send(&reply).await;
         }
         Request::RestoreSql {
+            restore_credentials,
             job_id,
             database,
             target_database,
@@ -213,6 +470,7 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
                 target_database,
                 point,
                 target_connection_id,
+                restore_credentials,
                 responder,
             )
             .await;
@@ -251,6 +509,7 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
         Request::SaveSqlConnection { connection, secret } => {
             let id = connection.id.clone();
             let result = (|| -> anyhow::Result<()> {
+                crate::sql::certificate::validate(connection.trust_server_certificate.as_ref())?;
                 connstore::sql_connections().ensure_writable()?;
                 if let Some(secret) = secret {
                     secrets::set(&connstore::sql_secret_key(&id), &secret)?;
@@ -267,6 +526,36 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             let _ = responder.send(&deleted_reply(result)).await;
         }
 
+        Request::PreviewPbsCertificate { host, port } => {
+            let reply = match crate::pbs_setup::preview(&host, port).await {
+                Ok(certificate) => Reply::PbsCertificatePreview { certificate },
+                Err(error) => Reply::Error {
+                    message: format!("{error:#}"),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
+        Request::ParsePbsRepository { repository } => {
+            let reply = crate::pbs_setup::parse(&repository).unwrap_or_else(|error| Reply::Error {
+                message: format!("{error:#}"),
+            });
+            let _ = responder.send(&reply).await;
+        }
+        Request::BrowsePbs {
+            connection,
+            fingerprint,
+            secret,
+            server_id,
+            datastore,
+        } => {
+            let reply =
+                crate::pbs_setup::browse(connection, fingerprint, secret, server_id, datastore)
+                    .await
+                    .unwrap_or_else(|error| Reply::Error {
+                        message: format!("{error:#}"),
+                    });
+            let _ = responder.send(&reply).await;
+        }
         Request::ListPbsServers => {
             let store = connstore::pbs_servers();
             let reply = match store.load_error() {
@@ -401,6 +690,56 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
                 .await;
         }
     }
+}
+
+// A staged log may be the only remaining copy of part of the restore chain.
+// Keep its destination, encryption key and source profile stable until commit.
+fn protect_pending(store: &JobStore, request: &Request) -> anyhow::Result<()> {
+    use crate::sql::native;
+    let blocked = match request {
+        Request::SaveJob { job } | Request::SaveConfigurationJob { job, .. }
+            if native::has_pending_job(&job.id)? =>
+        {
+            let old = store
+                .get(&job.id)
+                .context("Pending SQL backup has no job record")?;
+            let mut before = serde_json::to_value(old)?;
+            let mut after = serde_json::to_value(job)?;
+            for field in ["name", "schedule", "enabled"] {
+                before.as_object_mut().unwrap().remove(field);
+                after.as_object_mut().unwrap().remove(field);
+            }
+            before != after
+        }
+        Request::DeleteJob { id } => native::has_pending_job(id)?,
+        Request::GenerateEncryptionKey { job_id }
+        | Request::ImportEncryptionKey { job_id, .. }
+        | Request::ClearEncryptionKey { job_id } => native::has_pending_job(job_id)?,
+        Request::DeleteSqlConnection { id } => native::pending()?
+            .iter()
+            .any(|p| p["connection_id"].as_str() == Some(id)),
+        Request::SaveSqlConnection { connection, .. } => {
+            let pending = native::pending()?
+                .iter()
+                .any(|p| p["connection_id"].as_str() == Some(&connection.id));
+            pending
+                && connstore::sql_connections()
+                    .get(&connection.id)
+                    .is_none_or(|old| !native::recovery_compatible(&old, connection))
+        }
+        Request::SqlProvisionApply { plan, .. } => native::pending()?
+            .iter()
+            .any(|p| p["connection_id"].as_str() == Some(&plan.connection.id)),
+        Request::DeletePbsServer { id } => native::has_pending_pbs(id)?,
+        Request::SavePbsServer { server, .. } if native::has_pending_pbs(&server.id)? => {
+            connstore::pbs_servers()
+                .get(&server.id)
+                .is_none_or(|old| old.repository != server.repository)
+        }
+        _ => false,
+    };
+    anyhow::ensure!(!blocked, "A SQL backup is pending. Retry its job until upload and cleanup succeed before changing its source, destination or encryption key. Use sql pending to inspect recovery state.");
+    Ok(())
 }
 
 /// Wrap a generate/import result (which always yields a key) into a reply.
@@ -730,6 +1069,7 @@ async fn get_sql_restore_window(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn restore_sql(
     store: Arc<JobStore>,
     job_id: String,
@@ -737,6 +1077,7 @@ async fn restore_sql(
     target_database: String,
     point: SqlRestorePoint,
     target_connection_id: Option<String>,
+    restore_credentials: Option<pbsgui_ipc::SqlTemporaryCredentials>,
     mut responder: Responder,
 ) {
     let _ = responder
@@ -751,6 +1092,7 @@ async fn restore_sql(
         &target_database,
         point,
         target_connection_id.as_deref(),
+        restore_credentials,
         &mut responder,
     )
     .await;
@@ -767,6 +1109,7 @@ async fn restore_sql(
     let _ = responder.send(&reply).await;
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_restore_sql(
     store: &JobStore,
     job_id: &str,
@@ -774,9 +1117,12 @@ async fn run_restore_sql(
     target_database: &str,
     point: SqlRestorePoint,
     target_connection_id: Option<&str>,
+    restore_credentials: Option<pbsgui_ipc::SqlTemporaryCredentials>,
     responder: &mut Responder,
 ) -> anyhow::Result<String> {
     let mut ctx = sql_job_pbs(store, job_id)?;
+    let credentials=restore_credentials.context("Separate temporary elevated SQL restore credentials are required; the backup login will not be reused")?;
+    anyhow::ensure!(!matches!(credentials.auth,SqlAuth::Integrated),"Supply explicit SQL or Windows restore credentials; the engine service identity is not an elevated restore credential");
     // Restore into a different instance: swap the SQL side of the context for the
     // chosen saved connection (its secret from the credential store), keeping the
     // PBS source (repo, backup id, encryption key) from the job. Cross-instance is
@@ -787,11 +1133,9 @@ async fn run_restore_sql(
         let target = connstore::sql_connections()
             .get(tid)
             .ok_or_else(|| anyhow::anyhow!("no such target SQL connection: {tid}"))?;
-        let target_password = secrets::get(&connstore::sql_secret_key(tid))?;
         cross_instance =
             !target.server.eq_ignore_ascii_case(&ctx.conn.server) || target.port != ctx.conn.port;
         if cross_instance {
-            preflight_restore_target(&target, target_password.as_deref()).await?;
             let _ = responder
                 .send(&Reply::Log {
                     line: format!("restoring into {} (a different instance)", target.server),
@@ -799,8 +1143,10 @@ async fn run_restore_sql(
                 .await;
         }
         ctx.conn = target;
-        ctx.password = target_password;
     }
+    ctx.conn.auth = credentials.auth;
+    ctx.password = credentials.password;
+    preflight_restore_target(&ctx.conn, ctx.password.as_deref()).await?;
     match point {
         SqlRestorePoint::Full { backup_time } => {
             run_restore_full(
@@ -834,9 +1180,15 @@ async fn preflight_restore_target(
     conn: &pbsgui_ipc::SqlConnection,
     password: Option<&str>,
 ) -> anyhow::Result<()> {
-    let mut client = crate::sql::probe::connect(&conn.server, conn.port, &conn.auth, password)
-        .await
-        .with_context(|| format!("cannot reach the target SQL Server {}", conn.server))?;
+    let mut client = crate::sql::probe::connect(
+        &conn.server,
+        conn.port,
+        &conn.auth,
+        password,
+        conn.trust_server_certificate.as_ref(),
+    )
+    .await
+    .with_context(|| format!("cannot reach the target SQL Server {}", conn.server))?;
     let is_sysadmin = client
         .simple_query("SELECT IS_SRVROLEMEMBER('sysadmin')")
         .await?
@@ -904,6 +1256,7 @@ async fn run_restore_full(
             ctx.conn.port,
             &ctx.conn.auth,
             ctx.password.as_deref(),
+            ctx.conn.trust_server_certificate.as_ref(),
             database,
             target_database,
             relay_agent,
@@ -936,6 +1289,7 @@ async fn run_restore_full(
             ctx.conn.port,
             &ctx.conn.auth,
             ctx.password.as_deref(),
+            ctx.conn.trust_server_certificate.as_ref(),
             database,
             target_database,
             image,
@@ -1025,6 +1379,7 @@ async fn run_restore_pit(
             ctx.conn.port,
             &ctx.conn.auth,
             ctx.password.as_deref(),
+            ctx.conn.trust_server_certificate.as_ref(),
             database,
             target_database,
             relay_agent,
@@ -1064,6 +1419,7 @@ async fn run_restore_pit(
             ctx.conn.port,
             &ctx.conn.auth,
             ctx.password.as_deref(),
+            ctx.conn.trust_server_certificate.as_ref(),
             database,
             target_database,
             steps,
@@ -1251,9 +1607,9 @@ fn ensure_chain_reaches(
 
 /// Format a unix timestamp as a readable UTC instant for user-facing messages.
 fn fmt_unix(t: i64) -> String {
-    chrono::DateTime::from_timestamp(t, 0)
-        .map(|d| d.format("%Y-%m-%d %H:%M:%S UTC").to_string())
-        .unwrap_or_else(|| t.to_string())
+    jiff::Timestamp::from_second(t)
+        .map(|d| d.strftime("%Y-%m-%d %H:%M:%S UTC").to_string())
+        .unwrap_or_else(|_| t.to_string())
 }
 
 async fn restore_sql_to_file(
@@ -1451,9 +1807,9 @@ async fn write_export_file(path: &std::path::Path, bytes: Vec<u8>) -> anyhow::Re
 
 /// A UTC timestamp for a backup file name, e.g. `20260624T020000Z`.
 fn file_stamp(unix: i64) -> String {
-    chrono::DateTime::from_timestamp(unix, 0)
-        .map(|d| d.format("%Y%m%dT%H%M%SZ").to_string())
-        .unwrap_or_else(|| unix.to_string())
+    jiff::Timestamp::from_second(unix)
+        .map(|d| d.strftime("%Y%m%dT%H%M%SZ").to_string())
+        .unwrap_or_else(|_| unix.to_string())
 }
 
 /// Keep only filename-safe characters (so a database name is a valid file stem).
@@ -1494,9 +1850,9 @@ fn human_size(n: u64) -> String {
 /// Build the manual-restore steps text (CRLF, for Windows) accompanying an
 /// exported chain: the ordered `RESTORE DATABASE`/`RESTORE LOG` statements.
 fn build_restore_steps(database: &str, files: &[(String, bool)], target_unix: i64) -> String {
-    let target = chrono::DateTime::from_timestamp(target_unix, 0)
-        .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_else(|| target_unix.to_string());
+    let target = jiff::Timestamp::from_second(target_unix)
+        .map(|d| d.strftime("%Y-%m-%d %H:%M:%S").to_string())
+        .unwrap_or_else(|_| target_unix.to_string());
     let full = files
         .iter()
         .find(|(_, is_log)| !*is_log)
@@ -1569,7 +1925,10 @@ fn job_pbs_context(store: &JobStore, job_id: &str) -> anyhow::Result<PbsContext>
     let job = store
         .get(job_id)
         .ok_or_else(|| anyhow::anyhow!("no such job: {job_id}"))?;
-    if !matches!(job.source, pbsgui_ipc::JobSource::Files { .. }) {
+    if !matches!(
+        job.source,
+        pbsgui_ipc::JobSource::Files { .. } | pbsgui_ipc::JobSource::Configuration
+    ) {
         anyhow::bail!("browsing and restore are only available for file backups for now");
     }
     // Load any stored key regardless of the current `encrypted` flag (see

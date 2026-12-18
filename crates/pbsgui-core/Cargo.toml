@@ -17,6 +17,12 @@ sha2 = "0.10"
 # Sign the on-disk JSON stores (HMAC-SHA256) so tampering or corruption is caught.
 hmac = "0.12"
 base64 = { workspace = true }
+argon2 = "0.5"
+rand = "0.8"
+subtle = "2"
+
+[dev-dependencies]
+tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 # Secrets in the Windows Credential Manager.
@@ -26,4 +32,7 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Security_Credentials",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
 ] }

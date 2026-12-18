@@ -257,7 +257,15 @@ fn parse_fingerprint(fp: &str) -> Result<[u8; 32]> {
 /// PBS trust model. Public so the engine's relay agent pins its proxy the same
 /// way this client pins PBS.
 pub fn tls_connector(fingerprint: &str) -> Result<TlsConnector> {
-    let provider = rustls::crypto::ring::default_provider();
+    Ok(TlsConnector::from(pinned_tls_config(fingerprint)?))
+}
+
+/// Shared certificate-pinned configuration for authenticated HTTPS clients.
+pub fn pinned_tls_config(fingerprint: &str) -> Result<Arc<ClientConfig>> {
+    if CERTIFICATE_POLICY.get().is_some_and(|policy| policy()) {
+        return unverified_tls_config();
+    }
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
     let algs = provider.signature_verification_algorithms;
     let verifier = PinnedVerifier {
         expected: parse_fingerprint(fingerprint)?,
@@ -269,7 +277,108 @@ pub fn tls_connector(fingerprint: &str) -> Result<TlsConnector> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+    Ok(Arc::new(config))
+}
+
+#[derive(Debug)]
+struct PreviewVerifier {
+    signatures: PinnedVerifier,
+    certificate: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+}
+static CERTIFICATE_POLICY: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+/// Install an application policy for outbound certificate validation. Default: verify.
+pub fn set_certificate_policy(policy: fn() -> bool) {
+    let _ = CERTIFICATE_POLICY.set(policy);
+}
+fn unverified_tls_config() -> Result<Arc<ClientConfig>> {
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let verifier = PreviewVerifier {
+        signatures: PinnedVerifier {
+            expected: [0; 32],
+            algs: provider.signature_verification_algorithms,
+        },
+        certificate: Arc::new(std::sync::Mutex::new(None)),
+    };
+    Ok(Arc::new(
+        ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| PbsError::Protocol(format!("tls config: {e}")))?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth(),
+    ))
+}
+
+impl ServerCertVerifier for PreviewVerifier {
+    fn verify_server_cert(
+        &self,
+        cert: &CertificateDer<'_>,
+        _chain: &[CertificateDer<'_>],
+        _name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        if cert.len() > 65536 {
+            return Err(rustls::Error::General(
+                "PBS certificate exceeds 64 KiB".into(),
+            ));
+        }
+        *self.certificate.lock().unwrap() = Some(cert.to_vec());
+        Ok(ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        self.signatures
+            .verify_tls12_signature(message, cert, signature)
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        self.signatures
+            .verify_tls13_signature(message, cert, signature)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.signatures.supported_verify_schemes()
+    }
+}
+
+/// Preview a TLS peer without sending HTTP or credentials. Proof-of-key handshake
+/// signatures are checked; choosing a trusted fingerprint is a separate action.
+pub async fn preview_certificate(host: &str, port: u16) -> Result<Vec<u8>> {
+    let certificate = Arc::new(std::sync::Mutex::new(None));
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let verifier = PreviewVerifier {
+        signatures: PinnedVerifier {
+            expected: [0; 32],
+            algs: provider.signature_verification_algorithms,
+        },
+        certificate: certificate.clone(),
+    };
+    let config = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| PbsError::Protocol(format!("tls config: {e}")))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+    let connector = TlsConnector::from(Arc::new(config));
+    let name = ServerName::try_from(host.to_owned())
+        .map_err(|_| PbsError::Protocol("Invalid PBS hostname".into()))?;
+    let tcp = TcpStream::connect((host, port)).await?;
+    let stream = connector.connect(name, tcp).await?;
+    drop(stream);
+    let observed = certificate
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or_else(|| PbsError::Protocol("PBS supplied no certificate".into()))?;
+    Ok(observed)
 }
 
 /// Read from the stream until the end of the HTTP header block (CRLF CRLF).
@@ -316,13 +425,12 @@ impl H2Conn {
 
         let request = format!(
             "GET {path} HTTP/1.1\r\n\
-             Host: {host}:{port}\r\n\
+             Host: {authority}\r\n\
              Authorization: PBSAPIToken={auth}:{secret}\r\n\
              Upgrade: {protocol_id}\r\n\
              Connection: upgrade\r\n\
              \r\n",
-            host = params.host,
-            port = params.port,
+            authority = crate::repository::authority(&params.host, params.port),
             auth = params.auth_id,
             secret = params.secret,
         );
@@ -360,7 +468,7 @@ impl H2Conn {
 
         Ok(Self {
             send,
-            authority: format!("{}:{}", params.host, params.port),
+            authority: crate::repository::authority(&params.host, params.port),
         })
     }
 
@@ -1085,7 +1193,12 @@ pub async fn backup_dynamic_reader<R: std::io::Read + Send + 'static>(
     if let Some(rx) = catalog {
         // The blob may be produced after the stream (e.g. SQL metadata known only
         // once BACKUP yields); a dropped sender just means no extra blob.
-        if let Ok((name, content)) = rx.await {
+        {
+            let (name, content) = rx.await.map_err(|_| {
+                PbsError::Protocol(
+                    "Required snapshot metadata was not produced; refusing finalization".into(),
+                )
+            })?;
             let catalog_blob = match (&crypt, compress) {
                 (Some(c), true) => c.encrypt_compressed_blob(&content)?,
                 (Some(c), false) => c.encrypt_blob(&content)?,

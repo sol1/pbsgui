@@ -1,64 +1,80 @@
-pbsgui backs up Windows files and Microsoft SQL Server to a Proxmox Backup Server
-(PBS), with browse and point-in-time restore.
+# PBSGui Cormier Core 0.4.0-cormier-core.18
 
-## Testing release
+Adds Settings > Outbound TLS certificates > Ignore TLS certificate errors globally.
+The setting is persistent, Admin-only and disabled by default. When enabled,
+SQL, PBS, Proxmox and outbound relay connections retain encryption but skip
+certificate/fingerprint validation. SQL/PBS/Proxmox setup no longer requires
+individual certificate acceptance. Discovered SQL endpoints still require approval.
+Configuration backups include this setting.
 
-This is a **pre-release for testing** and has not yet been validated end to end on
-real hardware. If you want the last tested, stable build, use **v0.2.0**:
-https://github.com/sol1/pbsgui/releases/tag/v0.2.0
+Fixes the metadata certificate principal's missing VIEW ANY DEFINITION permission
+for Always On catalog queries. Existing installations can select Repair metadata
+helpers in the credential wizard, preview using temporary administrator credentials,
+confirm and apply without replacing the backup login/password or saved connection.
+The runtime login receives no broad server metadata grants.
 
-Please try this build in a non-production environment and report what you find.
+Replica selection errors now distinguish reachable but ineligible endpoints from
+connection/metadata failures. They include roles, backup preference and individual
+endpoint errors, so an unavailable primary is not hidden by a responding secondary.
 
-## New in this release
+Checks skipped and CI waiting bypassed at the user's explicit request.
 
-- **Always On availability groups: log backups no longer get stuck.** With
-  point-in-time protection, pbsgui took full backups on the preferred backup
-  replica, which SQL Server sets to a secondary by default. A secondary can only
-  take copy-only full backups, and those do not start the log chain, so log
-  backups could fail with error 4214 indefinitely and the log never truncated
-  (`log_reuse_wait_desc = LOG_BACKUP`). Now:
-  - Full backups run on the **primary**, as normal full backups.
-  - Log backups run on the **preferred backup replica**, as before.
-  - When a database has no full backup to start its chain (newly added, or after
-    a recovery model change), the primary takes a full at its next log interval,
-    even if it is not the preferred replica. A secondary that cannot take its log
-    backup for that reason reports a warning, and fails the run if that lasts
-    over an hour, so a missing primary setup does not go unnoticed.
-  - In a Basic availability group (Standard edition), which allows no backups on
-    a secondary, everything runs on the primary.
-  - The replica's role is read from SQL Server directly, so a non-readable
-    secondary is no longer mistaken for the primary.
-- **Log backups start on the first interval.** A new point-in-time job no longer
-  waits for its first scheduled full: its first log interval takes a full, then
-  log backups follow. A replica whose fulls run on another node takes log
-  backups straight away.
-- **Read-only databases** under point-in-time protection no longer attempt log
-  backups.
-- **New Always On guide** ([docs/ALWAYS-ON.md](https://github.com/sol1/pbsgui/blob/main/docs/ALWAYS-ON.md)):
-  setting up every replica, what runs where for each plan, checking and changing
-  the group's backup preference, reading `log_reuse_wait_desc`, shrinking a log
-  once after it grew, and troubleshooting.
+Fixes SQL provisioning error 15118 when creating the metadata signing
+certificate. Its generated private-key password previously contained only
+lowercase hexadecimal characters. Certificate and backup-login passwords now
+retain 256 bits of randomness and include uppercase, lowercase, numeric and
+symbol characters. SQL password policy remains enabled. Existing logins,
+passwords and certificates are not reset.
 
-## Upgrading
+Fixes Always On credential creation being blocked by database CONTROL checks on
+secondary replicas. Database CONTROL is required on writable primaries; AG
+secondaries receive the database user and grants through replication. Each
+selected database must have an approved writable primary, and every instance
+still requires the temporary provisioning identity to have CONTROL SERVER.
+Unavailable/read-only databases and missing writable primaries now have specific
+blocker messages. Backup login permissions remain scoped.
 
-Install over the previous version as usual. The app and the service must be the
-same version; the installer updates both.
+This expedited release was requested without local checks or waiting for CI.
 
-## Known limitations
+Fixes online/offline installer extraction of nested SQL metadata files by creating
+each resource's parent directory before writing it. A native NSIS extraction
+regression now checks every bundled resource against its source hash.
 
-- The availability group changes, VSS file backups, Windows-account SQL
-  connections, and the relay are new and unvalidated on real hardware; use v0.2.0
-  for production until they have been tested.
-- A Windows-account SQL connection signs in with NTLM, so it does not work where
-  the domain blocks NTLM.
-- Distributed availability groups are not supported yet.
-- With Always On or a failover cluster, use the same PBS API token on every node:
-  PBS refuses backups into a snapshot group from a token other than its owner.
-- Restoring a very old snapshot (one taken before pbsgui stored the database file
-  list) under a new name or into a different instance is not supported over the
-  relay; restore it under its original name, or run the restore from pbsgui
-  installed directly on the SQL host.
+Restores permanent local Admin sign-in after Proxmox setup. The configuration
+console verifies those passwords offline, repairs inherited console input/echo
+modes and restores them on Ctrl+C. Elevated local administrators can create or
+reset the account with `pbsgui-config local-admin`.
 
-Installers are attached below. See the
-[README](https://github.com/sol1/pbsgui#install) for which one to choose, plus
-setup and upgrade steps.
+Proxmox certificate trust can be saved/rotated independently of joining, without
+recreating the reader credential or role mappings. Bounded provider discovery
+and local authentication keep recovery available during provider/certificate failures.
+
+Adds downloadable password-encrypted PBSGui configuration recovery files and
+scheduled configuration backup jobs to PBS. Includes settings, jobs, connections,
+certificate trust, credentials and encryption keys. Web/desktop and CLI offer
+inspection and staged restore; credentials are imported into the destination
+engine account. Original schedules resume only when explicitly selected.
+See the packaged CONFIGURATION-BACKUP.md guide.
+
+SQL credential setup now prompts to add a discovered Always On replica and trust
+its displayed certificate. The prompt shows the server, port, subject, issuer,
+validity dates and SHA-256 fingerprint. Accepting adds the endpoint to the same
+connection, pins that exact certificate and reruns preview automatically.
+Declining keeps credential creation blocked until the replica is reviewed.
+
+Corrects the server-permission check that could report a temporary provisioning
+administrator, including sa, as lacking permission and leave Create required
+credentials disabled. The same correction applies to readiness and native
+metadata access. Routine backups retain the restricted credential model.
+
+Credential setup explains blockers beside the creation button, including existing
+login names, missing provisioning permissions, Windows-only authentication and
+replicas awaiting approval. A successful preview still requires explicit review
+confirmation. Editing the setup invalidates earlier approvals.
+
+Includes Core 13 Proxmox VE sign-in, access-group roles and single-use local admin
+recovery, Core 12 service-only packages and same-port HTTP-to-HTTPS redirects,
+and Core 11 firewall ownership protection. Installer names include the full
+0.4.0-cormier-core.18 version. Fork artifacts are unsigned. Automated fixtures
+cover provisioning UI, certificate approval, declined/failed previews and stale
+responses; live SQL/PBS provisioning and backup qualification remains separate.

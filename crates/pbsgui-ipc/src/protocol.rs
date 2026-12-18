@@ -36,6 +36,8 @@ pub enum SqlBackupType {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JobSource {
+    /// Password-encrypted PBSGui settings, credentials and encryption keys.
+    Configuration,
     /// Files and folders on disk.
     Files {
         sources: Vec<String>,
@@ -333,6 +335,8 @@ pub struct RelayAgentInfo {
     pub host: Option<String>,
     /// The agent's build string (only while connected).
     pub version: Option<String>,
+    #[serde(default)]
+    pub managed: bool,
 }
 
 /// A file inside a snapshot's archive.
@@ -391,6 +395,10 @@ pub enum SqlAuth {
 /// auth needs none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SqlConnection {
+    #[serde(default)]
+    pub staging: Option<SqlStaging>,
+    #[serde(default)]
+    pub replicas: Vec<SqlReplica>,
     pub id: String,
     pub name: String,
     /// Connection target: "HOST" or "HOST\\INSTANCE".
@@ -398,6 +406,9 @@ pub struct SqlConnection {
     #[serde(default)]
     pub port: Option<u16>,
     pub auth: SqlAuth,
+    /// Explicitly accepted leaf certificate. None keeps normal PKI validation.
+    #[serde(default)]
+    pub trust_server_certificate: Option<SqlCertificateTrust>,
     /// Failover Cluster Instance: the instance runs on one node at a time. When
     /// set, a backup that cannot reach it locally is skipped (this node is not the
     /// active one) instead of failing.
@@ -410,6 +421,83 @@ pub struct SqlConnection {
     /// over TCP either way.
     #[serde(default)]
     pub relay_agent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlReplica {
+    pub server: String,
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub relay_agent: Option<String>,
+    #[serde(default)]
+    pub trust_server_certificate: Option<SqlCertificateTrust>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlStaging {
+    pub sql_path: String,
+    pub read_path: String,
+    #[serde(default)]
+    pub databases: Vec<String>,
+    #[serde(default)]
+    pub log_backups: bool,
+    #[serde(default)]
+    pub follow_primary: bool,
+    #[serde(default)]
+    pub writer_identities: Vec<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlTemporaryCredentials {
+    pub auth: SqlAuth,
+    #[serde(default)]
+    pub password: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlProvisionPlan {
+    pub connection: SqlConnection,
+    #[serde(default)]
+    pub repair_metadata: bool,
+    pub login_name: String,
+    #[serde(default)]
+    pub windows_account: Option<String>,
+    #[serde(default)]
+    pub windows_password: Option<String>,
+    #[serde(default)]
+    pub windows_integrated: bool,
+    pub databases: Vec<String>,
+    pub log_backups: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SqlCertificateTrust {
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CertificatePreview {
+    pub server: String,
+    pub port: u16,
+    pub sha256: String,
+    pub subject: String,
+    pub issuer: String,
+    pub not_before: String,
+    pub not_after: String,
+    pub dns_names: Vec<String>,
+    pub pem: String,
+}
+pub type SqlCertificatePreview = CertificatePreview;
+
+/// Guided PBS connection fields; contains no secret or repository syntax.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PbsSetup {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub realm: String,
+    pub token_name: String,
 }
 
 /// The detected deployment archetype of a SQL Server instance (probe result).
@@ -556,29 +644,146 @@ impl std::fmt::Debug for DestCredentials {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
 pub enum Request {
+    BackupConfiguration {
+        password: String,
+    },
+    InspectConfigurationBackup {
+        data: String,
+        password: String,
+    },
+    RestoreConfiguration {
+        data: String,
+        password: String,
+        confirmed: bool,
+        #[serde(default)]
+        resume_schedules: bool,
+    },
+    SaveConfigurationJob {
+        job: Job,
+        password: Option<String>,
+    },
+    SqlProvisionPreview {
+        plan: SqlProvisionPlan,
+        provision: SqlTemporaryCredentials,
+    },
+    SqlProvisionApply {
+        plan: SqlProvisionPlan,
+        provision: SqlTemporaryCredentials,
+        preview_token: String,
+        confirmed: bool,
+    },
+    CheckSqlBackup {
+        connection_id: String,
+        databases: Vec<String>,
+    },
+    ListSqlPending,
+    AuthStatus,
+    AuthProvider,
+    AuthOpenIdStart {
+        realm: String,
+        redirect_url: String,
+    },
+    AuthOpenIdFinish {
+        state: String,
+        code: String,
+        redirect_url: String,
+    },
+    AuthProxmox {
+        username: String,
+        password: String,
+        #[serde(default)]
+        challenge: Option<String>,
+    },
+    GetProxmoxAuth,
+    PreviewProxmoxCertificate {
+        endpoint: String,
+    },
+    TrustProxmoxCertificate {
+        endpoint: String,
+        sha256: String,
+        confirmed: bool,
+    },
+    JoinProxmox {
+        endpoint: String,
+        sha256: String,
+        password: String,
+        #[serde(default)]
+        challenge: Option<String>,
+    },
+    SetProxmoxRole {
+        username: String,
+        role: crate::UserRole,
+    },
+    AuthUnlock {
+        key: String,
+    },
+    AuthLogin {
+        username: String,
+        password: String,
+    },
+    AuthBootstrap {
+        key: String,
+        username: String,
+        password: String,
+    },
+    Authenticated {
+        token: String,
+        #[serde(rename = "operation")]
+        request: Box<Request>,
+    },
+    AuthWhoami,
+    AuthLogout,
+    ListUsers,
+    SaveUser {
+        username: String,
+        role: crate::UserRole,
+        enabled: bool,
+        #[serde(default)]
+        password: Option<String>,
+    },
+    DeleteUser {
+        username: String,
+    },
+    ChangePassword {
+        current: String,
+        password: String,
+    },
     /// Liveness check.
     Ping,
     /// List all saved jobs (without secrets).
     ListJobs,
     /// Create or update a job (matched by id). Secrets live with the connections
     /// the job references, not the job.
-    SaveJob { job: Job },
+    SaveJob {
+        job: Job,
+    },
     /// Delete a job.
-    DeleteJob { id: String },
+    DeleteJob {
+        id: String,
+    },
     /// Run a saved job now; the engine streams progress until it finishes.
-    RunJob { id: String },
+    RunJob {
+        id: String,
+    },
     /// Cancel the in-flight run for a job, if one is running (best-effort): the
     /// PBS upload is dropped without finishing (so the partial snapshot is
     /// discarded) and a SQL VDI backup is aborted. A no-op if nothing is running.
-    CancelJob { id: String },
+    CancelJob {
+        id: String,
+    },
     /// List the jobs with a run currently in progress in the engine (started
     /// manually or by the scheduler), each with its latest progress. Lets a
     /// freshly opened GUI show a backup that is still running in the background.
     ListRunning,
     /// List snapshots for a job's backup group, by date/time.
-    ListSnapshots { job_id: String },
+    ListSnapshots {
+        job_id: String,
+    },
     /// List the files inside a snapshot's archive.
-    ListFiles { job_id: String, backup_time: i64 },
+    ListFiles {
+        job_id: String,
+        backup_time: i64,
+    },
     /// Restore a snapshot to `destination`. `files` is `None` for a full restore,
     /// or the selected paths for a partial restore. Streams progress.
     Restore {
@@ -606,6 +811,11 @@ pub enum Request {
     /// uses the engine's service identity and needs none. When `password` is
     /// absent and `connection_id` names a saved connection, its stored password
     /// is used, so the GUI never has to hold it.
+    PreviewSqlCertificate {
+        server: String,
+        #[serde(default)]
+        port: Option<u16>,
+    },
     ProbeSql {
         server: String,
         #[serde(default)]
@@ -615,6 +825,8 @@ pub enum Request {
         password: Option<String>,
         #[serde(default)]
         connection_id: Option<String>,
+        #[serde(default)]
+        trust_server_certificate: Option<SqlCertificateTrust>,
     },
     /// Run readiness checks against an instance (connectivity, login identity,
     /// and the sysadmin role VDI requires), returning a hint for each failure.
@@ -628,16 +840,26 @@ pub enum Request {
         password: Option<String>,
         #[serde(default)]
         connection_id: Option<String>,
+        #[serde(default)]
+        trust_server_certificate: Option<SqlCertificateTrust>,
     },
     /// List the PBS snapshots for one database of a SQL backup job, by date/time.
-    ListSqlSnapshots { job_id: String, database: String },
+    ListSqlSnapshots {
+        job_id: String,
+        database: String,
+    },
     /// Report the restore options for one database: the full restore points and,
     /// for a point-in-time job, the earliest/latest restorable instant.
-    GetSqlRestoreWindow { job_id: String, database: String },
+    GetSqlRestoreWindow {
+        job_id: String,
+        database: String,
+    },
     /// Restore a SQL database via VDI to `target_database` (the original name or a
     /// new one), at the given restore `point` (a full snapshot, or a moment in
     /// time replayed from a full plus its log chain). Streams progress.
     RestoreSql {
+        #[serde(default)]
+        restore_credentials: Option<SqlTemporaryCredentials>,
         job_id: String,
         database: String,
         target_database: String,
@@ -676,10 +898,31 @@ pub enum Request {
         secret: Option<String>,
     },
     /// Delete a SQL connection and its stored secret.
-    DeleteSqlConnection { id: String },
+    DeleteSqlConnection {
+        id: String,
+    },
 
     /// List saved PBS servers (without secrets).
     ListPbsServers,
+    /// Inspect TLS without transmitting credentials or HTTP.
+    PreviewPbsCertificate {
+        host: String,
+        port: u16,
+    },
+    /// List destinations available to an API token after certificate acceptance.
+    BrowsePbs {
+        connection: PbsSetup,
+        fingerprint: String,
+        #[serde(default)]
+        secret: Option<String>,
+        #[serde(default)]
+        server_id: Option<String>,
+        #[serde(default)]
+        datastore: Option<String>,
+    },
+    ParsePbsRepository {
+        repository: String,
+    },
     /// Create or update a PBS server. `secret` (the token secret) is stored when
     /// present; `None` keeps any existing secret.
     SavePbsServer {
@@ -688,7 +931,9 @@ pub enum Request {
         secret: Option<String>,
     },
     /// Delete a PBS server and its stored secret.
-    DeletePbsServer { id: String },
+    DeletePbsServer {
+        id: String,
+    },
     /// Validate a PBS server: reachability, the pinned TLS fingerprint, that the
     /// token authenticates, and that it holds `Datastore.Backup` on the datastore
     /// (and namespace). `secret` is the typed token secret; `None` uses the stored
@@ -702,16 +947,25 @@ pub enum Request {
     /// Generate a fresh random encryption key for a job and store it under
     /// `enc:<job_id>`. Replies with the key (for the user to copy to a password
     /// manager) and its fingerprint. Fails if a key already exists.
-    GenerateEncryptionKey { job_id: String },
+    GenerateEncryptionKey {
+        job_id: String,
+    },
     /// Import an existing base64 encryption key for a job (to reuse one key
     /// across jobs or machines), storing it under `enc:<job_id>`. Replies with
     /// the key and fingerprint.
-    ImportEncryptionKey { job_id: String, key: String },
+    ImportEncryptionKey {
+        job_id: String,
+        key: String,
+    },
     /// Reveal a job's stored encryption key (to copy it again), or report that
     /// none is stored.
-    GetEncryptionKey { job_id: String },
+    GetEncryptionKey {
+        job_id: String,
+    },
     /// Delete a job's stored encryption key.
-    ClearEncryptionKey { job_id: String },
+    ClearEncryptionKey {
+        job_id: String,
+    },
 
     /// Get the global notification settings (without secrets; flags report which
     /// secrets are stored).
@@ -727,50 +981,143 @@ pub enum Request {
     },
     /// Send a test notification through one channel, using the saved settings and
     /// secrets, and report the outcome.
-    TestNotification { channel: NotifyChannel },
+    TestNotification {
+        channel: NotifyChannel,
+    },
 
     /// Get the Prometheus metrics exporter settings.
     GetMetrics,
+    GetTlsSettings,
+    SaveTlsSettings {
+        ignore_certificate_errors: bool,
+    },
     /// Save the metrics settings and (re)start or stop the exporter accordingly.
-    SaveMetrics { settings: MetricsSettings },
+    SaveMetrics {
+        settings: MetricsSettings,
+    },
 
     /// List the relay agents configured on this machine (the proxy role) and
     /// whether each is currently connected. Empty when this install is not a
     /// relay proxy.
     ListRelayAgents,
+    GetBackupServiceSetup,
+    EnrollBackupService {
+        name: String,
+        controller: String,
+        confirmed: bool,
+    },
+    RemoveBackupService {
+        name: String,
+    },
+    GetBackupServiceConfig {
+        name: String,
+    },
+    ConfigureBackupService {
+        name: String,
+        writer_identities: Vec<String>,
+    },
 }
 
 /// A message from the engine to the GUI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
+    ConfigurationBackup {
+        view: serde_json::Value,
+    },
+    SqlProvisionPreview {
+        view: serde_json::Value,
+    },
+    SqlProvisioned {
+        connection: SqlConnection,
+        message: String,
+    },
+    SqlPending {
+        operations: Vec<serde_json::Value>,
+    },
+    AuthStatus {
+        initialized: bool,
+    },
+    ProxmoxAuth {
+        view: serde_json::Value,
+    },
+    AuthSession {
+        token: String,
+        user: crate::LocalUser,
+        expires_unix: u64,
+    },
+    AuthUser {
+        user: crate::LocalUser,
+    },
+    Users {
+        users: Vec<crate::LocalUser>,
+    },
     /// Reply to [`Request::Ping`].
     Pong,
     /// Reply to [`Request::ListJobs`].
-    Jobs { jobs: Vec<Job> },
+    Jobs {
+        jobs: Vec<Job>,
+    },
     /// Reply to [`Request::SaveJob`].
-    Saved { id: String },
+    Saved {
+        id: String,
+    },
     /// Reply to [`Request::DeleteJob`].
     Deleted,
     /// Reply to [`Request::ListSnapshots`].
-    Snapshots { snapshots: Vec<SnapshotInfo> },
+    Snapshots {
+        snapshots: Vec<SnapshotInfo>,
+    },
     /// Reply to [`Request::ListFiles`].
-    Files { files: Vec<FileInfo> },
+    Files {
+        files: Vec<FileInfo>,
+    },
     /// Reply to [`Request::DiscoverSql`].
-    SqlInstances { instances: Vec<SqlInstance> },
+    SqlInstances {
+        instances: Vec<SqlInstance>,
+    },
     /// Reply to [`Request::ProbeSql`].
-    SqlProbe { probe: SqlProbe },
+    SqlProbe {
+        probe: SqlProbe,
+    },
+    SqlCertificatePreview {
+        certificate: SqlCertificatePreview,
+    },
     /// Reply to [`Request::CheckSql`].
-    SqlChecks { checks: Vec<SqlCheck> },
+    SqlChecks {
+        checks: Vec<SqlCheck>,
+    },
     /// Reply to [`Request::GetSqlRestoreWindow`].
-    SqlRestoreWindow { window: SqlRestoreWindow },
+    SqlRestoreWindow {
+        window: SqlRestoreWindow,
+    },
     /// Reply to [`Request::ListSqlConnections`].
-    SqlConnections { connections: Vec<SqlConnection> },
+    SqlConnections {
+        connections: Vec<SqlConnection>,
+    },
     /// Reply to [`Request::ListPbsServers`].
-    PbsServers { servers: Vec<PbsServer> },
+    PbsServers {
+        servers: Vec<PbsServer>,
+    },
+    PbsCertificatePreview {
+        certificate: CertificatePreview,
+    },
+    PbsBrowse {
+        datastores: Vec<String>,
+        namespaces: Vec<String>,
+        selected_datastore: Option<String>,
+        warnings: Vec<String>,
+    },
+    PbsRepositoryParts {
+        connection: PbsSetup,
+        datastore: String,
+        namespace: Option<String>,
+    },
     /// Reply to the encryption-key requests. `info` is `None` when the job has
     /// no stored key (a `GetEncryptionKey` miss, or after `ClearEncryptionKey`).
-    EncryptionKey { info: Option<EncryptionKeyInfo> },
+    EncryptionKey {
+        info: Option<EncryptionKeyInfo>,
+    },
     /// Reply to [`Request::GetNotifications`]. The flags report whether each
     /// secret is stored, so the UI can show "set" without revealing it.
     Notifications {
@@ -779,21 +1126,45 @@ pub enum Reply {
         has_webhook_url: bool,
     },
     /// Reply to [`Request::GetMetrics`] / [`Request::SaveMetrics`].
-    Metrics { settings: MetricsSettings },
+    Metrics {
+        settings: MetricsSettings,
+    },
+    TlsSettings {
+        ignore_certificate_errors: bool,
+    },
     /// Reply to [`Request::ListRelayAgents`].
-    RelayAgents { agents: Vec<RelayAgentInfo> },
+    RelayAgents {
+        agents: Vec<RelayAgentInfo>,
+    },
+    BackupServiceManagement {
+        view: serde_json::Value,
+    },
     /// Reply to [`Request::ListRunning`].
-    Running { jobs: Vec<RunningJob> },
+    Running {
+        jobs: Vec<RunningJob>,
+    },
     /// A job run was accepted; progress follows.
-    Accepted { job_id: String },
+    Accepted {
+        job_id: String,
+    },
     /// Progress update (0.0 to 1.0) with a status line.
-    Progress { fraction: f32, message: String },
+    Progress {
+        fraction: f32,
+        message: String,
+    },
     /// A line of log output.
-    Log { line: String },
+    Log {
+        line: String,
+    },
     /// Terminal: a job run finished.
-    Finished { success: bool, message: String },
+    Finished {
+        success: bool,
+        message: String,
+    },
     /// Terminal: the request failed.
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 impl Reply {
@@ -801,7 +1172,17 @@ impl Reply {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            Reply::Pong
+            Reply::SqlProvisionPreview { .. }
+                | Reply::TlsSettings { .. }
+                | Reply::SqlProvisioned { .. }
+                | Reply::SqlPending { .. }
+                | Reply::AuthStatus { .. }
+                | Reply::ProxmoxAuth { .. }
+                | Reply::ConfigurationBackup { .. }
+                | Reply::AuthSession { .. }
+                | Reply::AuthUser { .. }
+                | Reply::Users { .. }
+                | Reply::Pong
                 | Reply::Jobs { .. }
                 | Reply::Saved { .. }
                 | Reply::Deleted
@@ -809,14 +1190,19 @@ impl Reply {
                 | Reply::Files { .. }
                 | Reply::SqlInstances { .. }
                 | Reply::SqlProbe { .. }
+                | Reply::SqlCertificatePreview { .. }
                 | Reply::SqlChecks { .. }
                 | Reply::SqlRestoreWindow { .. }
                 | Reply::SqlConnections { .. }
                 | Reply::PbsServers { .. }
+                | Reply::PbsCertificatePreview { .. }
+                | Reply::PbsBrowse { .. }
+                | Reply::PbsRepositoryParts { .. }
                 | Reply::EncryptionKey { .. }
                 | Reply::Notifications { .. }
                 | Reply::Metrics { .. }
                 | Reply::RelayAgents { .. }
+                | Reply::BackupServiceManagement { .. }
                 | Reply::Running { .. }
                 | Reply::Finished { .. }
                 | Reply::Error { .. }

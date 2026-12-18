@@ -7,6 +7,38 @@ use pbsgui_ipc::{Job, JobDestination, JobSource, Reply, Request, Schedule};
 
 async fn demo_handler(request: Request, mut responder: Responder) {
     match request {
+        Request::AuthStatus
+        | Request::GetTlsSettings
+        | Request::SaveTlsSettings { .. }
+        | Request::AuthProvider
+        | Request::AuthOpenIdStart { .. }
+        | Request::AuthOpenIdFinish { .. }
+        | Request::AuthProxmox { .. }
+        | Request::GetProxmoxAuth
+        | Request::PreviewProxmoxCertificate { .. }
+        | Request::TrustProxmoxCertificate { .. }
+        | Request::JoinProxmox { .. }
+        | Request::SetProxmoxRole { .. }
+        | Request::AuthUnlock { .. }
+        | Request::AuthLogin { .. }
+        | Request::AuthBootstrap { .. }
+        | Request::Authenticated { .. }
+        | Request::AuthWhoami
+        | Request::AuthLogout
+        | Request::ListUsers
+        | Request::SaveUser { .. }
+        | Request::DeleteUser { .. }
+        | Request::ChangePassword { .. }
+        | Request::SqlProvisionPreview { .. }
+        | Request::SqlProvisionApply { .. }
+        | Request::CheckSqlBackup { .. }
+        | Request::ListSqlPending
+        | Request::BackupConfiguration { .. }
+        | Request::InspectConfigurationBackup { .. }
+        | Request::RestoreConfiguration { .. }
+        | Request::SaveConfigurationJob { .. } => {
+            responder.send(&Reply::Error{message:"Transport-only fixture: authentication, native SQL and configuration use engine-boundary tests".into()}).await.unwrap();
+        }
         Request::Ping => {
             let _ = responder.send(&Reply::Pong).await;
         }
@@ -79,6 +111,17 @@ async fn demo_handler(request: Request, mut responder: Responder) {
         Request::ListSqlSnapshots { .. } => {
             let _ = responder
                 .send(&Reply::Snapshots { snapshots: vec![] })
+                .await;
+        }
+        Request::PreviewSqlCertificate { .. }
+        | Request::PreviewPbsCertificate { .. }
+        | Request::ParsePbsRepository { .. }
+        | Request::BrowsePbs { .. } => {
+            let _ = responder
+                .send(&Reply::Error {
+                    message: "certificate/discovery requests use the engine integration fixture"
+                        .into(),
+                })
                 .await;
         }
         Request::GetSqlRestoreWindow { .. } => {
@@ -187,6 +230,17 @@ async fn demo_handler(request: Request, mut responder: Responder) {
         }
         Request::ListRelayAgents => {
             let _ = responder.send(&Reply::RelayAgents { agents: vec![] }).await;
+        }
+        Request::GetBackupServiceSetup
+        | Request::EnrollBackupService { .. }
+        | Request::RemoveBackupService { .. }
+        | Request::GetBackupServiceConfig { .. }
+        | Request::ConfigureBackupService { .. } => {
+            let _ = responder
+                .send(&Reply::BackupServiceManagement {
+                    view: serde_json::json!({}),
+                })
+                .await;
         }
     }
 }

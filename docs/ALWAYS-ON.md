@@ -1,5 +1,10 @@
 # Always On availability groups
 
+
+Core 9: see [local accounts and role setup](LOCAL-ACCOUNTS.md) and
+[native SQL staging, restricted credentials and agent-free Always On](SQL-CREDENTIALS.md).
+Core 9 is an expedited test release; full standard verification is deferred to Core 10.
+
 How pbsgui backs up databases in an Always On availability group (AG), how to set
 it up, and how to fix a transaction log that is not truncating.
 

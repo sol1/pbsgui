@@ -1,10 +1,35 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "externalBin": ["binaries/pbsgui-engine"],
+    "externalBin": [
+      "binaries/pbsgui-engine",
+      "binaries/pbsgui-web",
+      "binaries/pbsgui-config",
+      "binaries/pbsgui-cli"
+    ],
+    "resources": {
+      "../scripts/Install-PBSGui.ps1": "Install-PBSGui.ps1",
+      "../scripts/PBSGui.Installer.psm1": "PBSGui.Installer.psm1",
+      "../scripts/Manage-PBSGui.ps1": "Manage-PBSGui.ps1",
+      "../scripts/PBSGui.Maintenance.psm1": "PBSGui.Maintenance.psm1",
+      "../scripts/Verify-WebViewInstaller.ps1": "Verify-WebViewInstaller.ps1",
+      "../docs/INSTALLATION.md": "INSTALLATION.md",
+      "../docs/SECURITY-VALIDATION.md": "SECURITY-VALIDATION.md",
+      "../docs/SERVER-CORE.md": "SERVER-CORE.md",
+      "../docs/CLI.md": "CLI.md",
+      "../LICENSE": "LICENSE",
+      "../docs/LOCAL-ACCOUNTS.md": "LOCAL-ACCOUNTS.md",
+      "../docs/SQL-CREDENTIALS.md": "SQL-CREDENTIALS.md",
+      "../docs/SERVICE.md": "SERVICE.md",
+      "../docs/CONFIGURATION-BACKUP.md": "CONFIGURATION-BACKUP.md",
+      "../scripts/New-PBSGuiSqlCredentialScript.ps1": "New-PBSGuiSqlCredentialScript.ps1",
+      "../crates/pbsgui-engine/src/sql/metadata-state.sql": "sql-metadata/metadata-state.sql",
+      "../crates/pbsgui-engine/src/sql/metadata-backup.sql": "sql-metadata/metadata-backup.sql",
+      "../crates/pbsgui-engine/src/sql/metadata-topology.sql": "sql-metadata/metadata-topology.sql"
+    },
     "windows": {
       "nsis": {
-        "installerHooks": "./service-hooks.nsh"
+        "template": "./installer.nsi"
       }
     }
   }

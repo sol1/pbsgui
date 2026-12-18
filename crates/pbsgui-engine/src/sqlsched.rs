@@ -92,6 +92,7 @@ pub fn record_log(job_id: &str, time: i64) {
 
 /// Note that a log backup of `database` found no chain at `now`, returning
 /// since when that has been the case.
+#[cfg(test)]
 pub fn note_no_chain(job_id: &str, database: &str, now: i64) -> i64 {
     let mut s = load(job_id);
     let since = *s.no_chain_since.entry(database.to_string()).or_insert(now);
@@ -100,6 +101,7 @@ pub fn note_no_chain(job_id: &str, database: &str, now: i64) -> i64 {
 }
 
 /// Forget a no-chain episode for `database` (it backed up successfully).
+#[cfg(test)]
 pub fn clear_no_chain(job_id: &str, database: &str) {
     let mut s = load(job_id);
     if s.no_chain_since.remove(database).is_some() {

@@ -1,5 +1,10 @@
 # Developers
 
+For headless web development, packaging and console management see
+[SERVER-CORE.md](SERVER-CORE.md). The default workspace build now selects the
+engine, web host and full terminal interface ([CLI.md](CLI.md)). Use `cargo tauri dev` for the optional desktop shell or
+`--workspace` when intentionally building every crate.
+
 pbsgui is a Cargo workspace plus a static front end. The cross-platform crates
 build and test on Linux or Windows; the full desktop app, the installer, and the
 Windows-only features (the service, the tray, credential storage, and SQL Server
@@ -186,3 +191,12 @@ fmt, clippy, and tests across the workspace, and a Windows job that builds the
 engine and the desktop app and produces the NSIS installer as an artifact. The
 Windows job is the first compile of the Windows-only modules, so push changes
 that touch them with that in mind.
+
+Release downloads use `pbsgui_<full-tag-version>_x64-setup.exe` and
+`pbsgui_<full-tag-version>_x64-setup-online.exe`, retaining the prerelease suffix
+and dropping only the tag's leading `v`. Numeric Windows product metadata is
+separate from this filename. `scripts/Export-WindowsInstaller.ps1` copies the
+signed installer bytes without alteration and refuses existing destinations or
+ambiguous NSIS output. CI filenames include the commit, run ID and attempt;
+the local batch build adds its commit and a UTC timestamp. Naming regressions
+run under OFF-10 in the offline operational profile.

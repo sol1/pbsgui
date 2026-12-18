@@ -26,7 +26,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 /// The `-v<N>` suffix is the IPC protocol version: bump it on any incompatible
 /// change to [`crate::protocol`]. A new GUI then uses a new pipe name, so it can
 /// never silently connect to a leftover engine speaking the old protocol.
-pub const DEFAULT_SOCKET: &str = "pbsgui-engine-v11";
+pub const DEFAULT_SOCKET: &str = "pbsgui-engine-v12";
 
 /// A reply type that can carry a transport-level error (an unparseable request on
 /// the server, or an unparseable reply on the client), so the generic transport
@@ -63,6 +63,16 @@ pub struct Responder<Rep = crate::Reply> {
 }
 
 impl<Rep: Serialize> Responder<Rep> {
+    /// Send protocol replies through an alternate async writer, for embedded
+    /// adapters and in-process engine tests. This does not create a listener or
+    /// change the security descriptor of production named pipes.
+    pub fn from_writer(write: impl AsyncWrite + Send + Unpin + 'static) -> Self {
+        Self {
+            write: Box::new(write),
+            _marker: PhantomData,
+        }
+    }
+
     /// Send one reply.
     pub async fn send(&mut self, reply: &Rep) -> io::Result<()> {
         let mut line =
@@ -75,32 +85,24 @@ impl<Rep: Serialize> Responder<Rep> {
 
 /// On Windows, give the pipe a DACL allowing only SYSTEM and Builtin
 /// Administrators to connect, so the engine (which runs as LocalSystem and does
-/// privileged work) can only be driven by an administrator. Falls back to the
-/// default on error.
+/// privileged work) can only be driven by an administrator. Returns an error
+/// if the required security descriptor cannot be applied.
 ///
 /// This requires the GUI to run *elevated*: under UAC a normally launched process
 /// has a filtered token with the Administrators group deny-only, which would fail
 /// this check. The release GUI therefore ships a `requireAdministrator` manifest
 /// (see `src-tauri/build.rs`) so it is always elevated and can connect.
 #[cfg(windows)]
-fn with_pipe_security(options: ListenerOptions<'_>) -> ListenerOptions<'_> {
+fn with_pipe_security(options: ListenerOptions<'_>) -> io::Result<ListenerOptions<'_>> {
     use interprocess::os::windows::local_socket::ListenerOptionsExt;
     use interprocess::os::windows::security_descriptor::SecurityDescriptor;
     use widestring::U16CString;
 
     // SYSTEM and Builtin Administrators only (the GUI runs elevated to match).
     const SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)";
-    let wide = match U16CString::from_str(SDDL) {
-        Ok(wide) => wide,
-        Err(_) => return options,
-    };
-    match SecurityDescriptor::deserialize(&wide) {
-        Ok(sd) => options.security_descriptor(sd),
-        Err(e) => {
-            tracing::warn!("could not set pipe security descriptor: {e}");
-            options
-        }
-    }
+    let wide = U16CString::from_str(SDDL).map_err(io::Error::other)?;
+    let descriptor = SecurityDescriptor::deserialize(&wide)?;
+    Ok(options.security_descriptor(descriptor))
 }
 
 /// Listen on `name` and dispatch each connection's request to `handler`, generic
@@ -117,7 +119,7 @@ where
 {
     let options = ListenerOptions::new().name(name);
     #[cfg(windows)]
-    let options = with_pipe_security(options);
+    let options = with_pipe_security(options)?;
     let listener = options.create_tokio()?;
     loop {
         let conn = match listener.accept().await {
@@ -224,4 +226,39 @@ where
     F: FnMut(crate::Reply),
 {
     send_request_typed::<crate::Request, crate::Reply, F>(name, request, on_reply).await
+}
+
+/// A backpressured reply stream for network frontends. Returning false from
+/// `on_reply` closes this IPC connection when the browser disconnects. Ending a
+/// monitoring connection does not send a CancelJob request to the engine.
+pub async fn send_request_async<F, Fut>(
+    name: Name<'static>,
+    request: &crate::Request,
+    mut on_reply: F,
+) -> io::Result<()>
+where
+    F: FnMut(crate::Reply) -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let conn = Stream::connect(name).await?;
+    let (read_half, mut write_half) = tokio::io::split(conn);
+    let mut line = serde_json::to_vec(request).map_err(io::Error::other)?;
+    line.push(b'\n');
+    write_half.write_all(&line).await?;
+    write_half.flush().await?;
+    let mut reader = BufReader::new(read_half);
+    let mut buf = String::new();
+    loop {
+        buf.clear();
+        if reader.read_line(&mut buf).await? == 0 {
+            break;
+        }
+        let reply = serde_json::from_str::<crate::Reply>(buf.trim())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let terminal = reply.is_terminal();
+        if !on_reply(reply).await || terminal {
+            break;
+        }
+    }
+    Ok(())
 }

@@ -6,22 +6,81 @@
     <title>pbsgui</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
-  <body>
+  <body class="app-locked">
     <header class="topbar">
       <span class="brand">pbsgui</span>
       <nav class="tabs">
         <button id="tab-jobs" class="tab active" type="button">Jobs</button>
         <button id="tab-browse" class="tab" type="button">Browse &amp; restore</button>
         <button id="tab-sql" class="tab" type="button">SQL Servers</button>
+        <button id="tab-services" class="tab" type="button">Backup Services</button>
         <button id="tab-pbs" class="tab" type="button">PBS servers</button>
         <button id="tab-notify" class="tab" type="button">Notifications</button>
+        <button id="tab-settings" class="tab hidden" type="button">Settings</button>
       </nav>
       <span class="spacer"></span>
+      <span id="app-user" class="muted"></span>
+      <button id="app-users" class="hidden" type="button">Users / Authentication</button>
+      <button id="app-password" class="hidden" type="button">Change password</button>
+      <label class="display-mode">Appearance
+        <select id="display-mode" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+      </label>
+      <button id="web-signout" class="hidden" type="button">Sign out</button>
       <span id="build-info" class="build muted"></span>
       <span class="engine">Service: <strong id="engine-status">checking...</strong></span>
     </header>
 
     <main class="content">
+      <section id="settings-view" class="hidden">
+        <div class="section-head"><h1>Web interface settings</h1><button id="settings-reload" type="button">Reload settings</button></div>
+        <p id="settings-deployment" class="muted"></p>
+        <p class="muted">Manage this server's browser interface. Save changes, then restart the web interface to apply them. Restarting ends browser sessions; backup jobs continue in the engine.</p>
+        <p id="settings-status" class="settings-status" role="status" aria-live="polite"></p>
+        <div class="settings-layout">
+          <form id="settings-form" class="settings-panel">
+            <h2>Listener and sessions</h2>
+            <p id="settings-active" class="muted"></p>
+            <label>Listen IP:port<input id="settings-listen" type="text" required placeholder="0.0.0.0:8079" autocomplete="off" /></label>
+            <p class="help muted">Use 0.0.0.0 for all IPv4 interfaces, [::] for IPv6, or a local IP. Firewall and routing access must allow the selected port. A loopback listener is accessible only on the server.</p>
+            <label class="check"><input id="settings-tls" type="checkbox" /> Enforce TLS (HTTPS)</label>
+            <p class="help muted">Off by default. With TLS on, the automatic machine certificate is used until a replacement is installed separately. Browsers may require you to trust that certificate.</p>
+            <label>Session timeout (minutes)<input id="settings-session" type="number" required min="1" max="1440" /></label>
+            <label>Optional browser URL hint<input id="settings-url" type="text" maxlength="2048" autocomplete="off" placeholder="http://backup-server:8079" /></label>
+            <label class="check"><input id="settings-restrict" type="checkbox" /> Restrict requests to this browser URL</label>
+            <p class="help muted">Leave unrestricted to accept other hostnames and IP addresses. When restricted, enter the exact origin with the listener's port and HTTP/HTTPS scheme.</p>
+            <div class="actions"><button id="settings-save" class="primary" type="submit">Save settings</button><button id="settings-test" type="button">Test active listener</button></div>
+            <div id="settings-checks" aria-live="polite"></div>
+          </form>
+          <div class="settings-panel">
+            <h2>Certificates</h2>
+            <p id="settings-cert-summary" class="muted"></p>
+            <button id="settings-machine" type="button">Use automatic machine certificate</button>
+            <p class="help muted">Selecting or installing a certificate does not turn TLS on or off. It takes effect after a web restart.</p>
+            <form id="settings-cert-form">
+              <h3>Install a replacement</h3>
+              <p id="settings-cert-help" class="muted"></p>
+              <label>Certificate or certificate chain (PEM)<input id="settings-cert-file" type="file" accept=".pem,.crt,.cer" required /></label>
+              <label>Private key (PEM)<input id="settings-key-file" type="file" accept=".pem,.key" required /></label>
+              <p class="help muted">The pair must match. Uploads use the active HTTPS connection. Private keys stay on the server and are never displayed again.</p>
+              <button id="settings-cert-install" class="primary" type="submit">Install certificate</button>
+            </form>
+          </div>
+        </div>
+        <div class="settings-panel">
+          <h2>Firewall access</h2>
+          <p id="settings-firewall-target" class="muted"></p>
+          <p class="help muted">For the saved listener port. Run the command in elevated PowerShell on this PBSGui server. It uses Windows' default profiles. The automatic engine helper manages its own Domain/Private rule.</p>
+          <textarea id="settings-firewall-command" readonly rows="3" aria-label="Configured port firewall command"></textarea>
+          <div class="actions"><button id="settings-firewall-copy" type="button">Copy PowerShell command</button><button id="settings-firewall-enable" type="button">Try to enable (Domain/Private)</button></div>
+          <p id="settings-firewall-result" role="status"></p>
+        </div>
+        <div class="settings-panel settings-apply">
+          <h2>Apply saved settings</h2>
+          <p id="settings-pending" class="muted"></p>
+          <button id="settings-restart" type="button">Restart web interface</button>
+          <p id="settings-reconnect" class="hidden">After restart, <a id="settings-next-url">open the web interface</a> and sign in again. If the new address is unreachable, return to the previous address or use pbsgui-config locally.</p>
+        </div>
+      </section>
       <!-- Jobs -->
       <section id="jobs-view">
         <div class="section-head">
@@ -50,9 +109,16 @@
             <select id="f-source-type">
               <option value="files">Files and folders</option>
               <option value="sql">SQL Server databases</option>
+              <option value="configuration">PBSGui application configuration (Admin)</option>
             </select>
           </label>
 
+          <div id="src-configuration" class="hidden">
+            <p>Back up this installation's settings, jobs, connections, certificate trust, credentials and encryption keys in a password-encrypted recovery file.</p>
+            <label>Recovery password<input id="f-config-password" type="password" minlength="12" maxlength="256" autocomplete="new-password" /></label>
+            <label>Confirm recovery password<input id="f-config-password-confirm" type="password" maxlength="256" autocomplete="new-password" /></label>
+            <p class="help muted">Keep this password outside PBSGui. When editing an existing configuration job, leave it blank to keep its password. A changed password applies to future backups.</p>
+          </div>
           <div id="src-files">
             <div class="sources-head">
               <span>Sources</span>
@@ -142,7 +208,7 @@
               <input id="f-compress" type="checkbox" checked />
               <span>Compress backups (zstd; automatically skipped for data that does not shrink)</span>
             </label>
-            <div class="enc-panel">
+            <div id="job-encryption" class="enc-panel">
               <label class="enc-toggle">
                 <input id="f-encrypt" type="checkbox" />
                 <span>Encrypt this backup (client-side, AES-256-GCM)</span>
@@ -301,12 +367,23 @@
             </label>
           </div>
           <label class="enc-toggle">
+            <input id="sqlc-trust" type="checkbox" />
+            <span>Trust server certificate</span>
+          </label>
+          <div id="sqlc-cert-panel" class="hidden">
+            <p class="help muted">Preview and explicitly accept this server's certificate. The accepted certificate can be self-signed, expired or have a different hostname. Encryption stays required. A different certificate requires acceptance again.</p>
+            <button id="sqlc-cert-preview" type="button">Preview certificate</button>
+            <div id="sqlc-cert-details"></div>
+            <p id="sqlc-cert-status" role="status"></p>
+            <button id="sqlc-cert-accept" type="button" disabled>Accept this certificate</button>
+          </div>
+          <label class="enc-toggle">
             <input id="sqlc-fci" type="checkbox" />
             <span>Failover Cluster Instance (skip the backup, instead of failing, on a node where
               it is not running)</span>
           </label>
           <div class="actions">
-            <button type="submit" class="primary">Save connection</button>
+            <button id="sqlc-save" type="submit" class="primary">Save connection</button>
             <button id="sqlc-test" type="button">Test</button>
             <button id="sqlc-cancel" type="button">Cancel</button>
           </div>
@@ -317,10 +394,9 @@
         <h2>Relay agents</h2>
         <p class="help muted">For a remote SQL Server, run a thin pbsgui agent on the database
           host that streams its backup to this machine (the proxy), which does the
-          compression, encryption, and upload so the database server keeps its CPU. Set one up
-          with <code>pbsgui-engine relay add-agent &lt;name&gt;</code> here, run the printed
-          <code>relay join</code> command on the SQL host, then use the "Relay" button on a
-          saved connection to route it through that agent.</p>
+          compression, encryption, and upload so the database server keeps its CPU.
+          Enroll and configure a service from <strong>Backup Services</strong>, then
+          use the saved connection's service selector to bind it.</p>
         <div id="relay-agents"><div class="muted">This machine is not configured as a relay proxy.</div></div>
         <h2>Discovered instances</h2>
         <div id="sql-list">
@@ -329,6 +405,32 @@
       </section>
 
       <!-- PBS servers -->
+      <section id="services-view" class="hidden">
+        <div class="section-header"><h1>Backup Services</h1><button id="services-refresh" type="button">Refresh status</button></div>
+        <p>Install only the backup service on SQL hosts. Manage their setup, configuration and backup jobs here.</p>
+        <p id="services-controller" class="muted"></p>
+        <p><a id="services-installer" class="hidden">Download service-only installer</a></p>
+        <form id="services-enroll" class="hidden">
+          <h2>Add a SQL-host service</h2>
+          <label>Service name<input id="services-name" required maxlength="64" pattern="[A-Za-z0-9-]+" placeholder="DB01"></label>
+          <label>Controller address reachable from the SQL host<input id="services-address" required placeholder="backup-manager:8317"></label>
+          <p>Each service receives its own credential and pinned controller certificate. Browser enrollment requires HTTPS.</p>
+          <label><input id="services-confirm" type="checkbox" required> Create a private enrollment file for this service.</label>
+          <button id="services-enroll-submit" class="primary" type="submit">Create enrollment file</button>
+        </form>
+        <div id="services-download"></div>
+        <h2>Registered SQL hosts</h2>
+        <div id="services-list"></div>
+        <form id="service-config" class="hidden">
+          <h2 id="service-config-title">SQL-host configuration</h2>
+          <p>Approved local staging folder: <code id="service-config-root"></code></p>
+          <p>Choose the installed SQL Database Engine service accounts that may write backup files. These are Windows service accounts, separate from the restricted SQL backup login.</p>
+          <div id="service-config-writers"></div>
+          <button id="service-config-save" class="primary" type="submit">Save staging configuration</button>
+          <button id="service-config-close" type="button">Close</button>
+        </form>
+        <p id="services-status" role="status" style="white-space:pre-wrap"></p>
+      </section>
       <section id="pbs-view" class="hidden">
         <div class="section-head">
           <h1>PBS servers</h1>
@@ -339,6 +441,20 @@
           <label>Name
             <input id="pbs-name" type="text" required placeholder="Main PBS" />
           </label>
+          <label class="check"><input id="pbs-advanced-mode" type="checkbox" /> Advanced: enter a repository string manually</label>
+          <fieldset id="pbs-guided-connection" class="pbs-setup-panel">
+            <legend>1. Server and API token</legend>
+            <div class="pbs-setup-grid">
+              <label>Server hostname or IP<input id="pbs-host" type="text" placeholder="pbs.example.com" autocomplete="off" /></label>
+              <label>Port<input id="pbs-port" type="number" min="1" max="65535" value="8007" /></label>
+              <label>PBS user<input id="pbs-username" type="text" placeholder="backup" autocomplete="off" /></label>
+              <label>Realm<input id="pbs-realm" type="text" value="pbs" list="pbs-realms" /><datalist id="pbs-realms"><option value="pbs"></option><option value="pam"></option></datalist></label>
+              <label>API token name<input id="pbs-token-name" type="text" placeholder="pbsgui" autocomplete="off" /></label>
+            </div>
+            <p class="help muted">Use a PBS API token with DatastoreBackup access to the destination. Enter its user, realm and token name separately; PBSGui builds the connection string for you.</p>
+          </fieldset>
+          <fieldset id="pbs-advanced-fields" class="pbs-setup-panel hidden" disabled>
+          <legend>Manual connection</legend>
           <label>Repository
             <input id="pbs-repository" type="text" required
                    placeholder="user@pbs!token@host:8007:datastore[/namespace]" />
@@ -349,12 +465,32 @@
           <label>Server fingerprint (SHA-256)
             <input id="pbs-fingerprint" type="text" required placeholder="AA:BB:..:FF" />
           </label>
+          </fieldset>
           <label>API token secret
             <input id="pbs-secret" type="password" placeholder="token secret" />
             <span id="pbs-secret-note" class="muted"></span>
           </label>
+          <fieldset id="pbs-guided-steps" class="pbs-setup-panel">
+            <legend>2. Review the server certificate</legend>
+            <p class="help muted">Preview does not send your token. Compare the fingerprint with the PBS server, then accept the exact certificate to use for encrypted connections.</p>
+            <div class="actions"><button id="pbs-cert-preview" type="button">Preview certificate</button><button id="pbs-cert-accept" type="button" disabled>Accept this certificate</button></div>
+            <div id="pbs-cert-details"></div><p id="pbs-cert-status" role="status"></p>
+            <h3>3. Choose the backup destination</h3>
+            <button id="pbs-load-destinations" type="button" disabled>Connect and load destinations</button>
+            <div id="pbs-destination-pickers" class="pbs-setup-grid">
+              <label>Datastore<select id="pbs-datastore"><option value="">Select a datastore</option></select></label>
+              <label>Namespace<select id="pbs-namespace"><option value="">Root namespace</option></select></label>
+            </div>
+            <label class="check"><input id="pbs-manual-destination" type="checkbox" /> Enter datastore and namespace names manually</label>
+            <div id="pbs-destination-manual" class="pbs-setup-grid hidden">
+              <label>Datastore<input id="pbs-datastore-manual" type="text" placeholder="backups" /></label>
+              <label>Namespace (optional)<input id="pbs-namespace-manual" type="text" placeholder="team/project; blank for root" /></label>
+            </div>
+            <p id="pbs-destination-status" role="status"></p>
+            <p id="pbs-destination-summary" class="muted"></p>
+          </fieldset>
           <div class="actions">
-            <button type="submit" class="primary">Save server</button>
+            <button id="pbs-save" type="submit" class="primary">Test and save server</button>
             <button id="pbs-test" type="button">Test connection</button>
             <button id="pbs-clear" type="button">Clear</button>
           </div>
@@ -577,12 +713,58 @@
         <p class="help muted">Restoring to a different server relocates the database files to
           that server's default data and log folders. The connection must be a sysadmin.</p>
         <div class="actions">
+          <p>Restores require separate temporary elevated SQL credentials. The backup login is never reused. Browser restores require HTTPS.</p>
+          <label>Authentication<select id="rtarget-auth"><option value="sql_login">SQL administrator</option><option value="windows_account">Windows administrator</option></select></label>
+          <label>Temporary administrator username<input id="rtarget-user" autocomplete="off" /></label>
+          <label>Temporary administrator password<input id="rtarget-pass" type="password" autocomplete="off" /></label>
           <button id="rtarget-ok" class="primary" type="button">Restore</button>
           <button id="rtarget-cancel" type="button">Cancel</button>
         </div>
       </div>
     </div>
 
+    <div id="web-login" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="web-login-title">
+      <form id="web-login-form" class="modal">
+        <h1 id="web-login-title">PBSGui server management</h1>
+          <p id="app-login-help">Sign in with your local application account.</p>
+          <label id="app-key-label" class="hidden">Initial access key<input id="web-key" type="password" autocomplete="off" /></label>
+          <div id="app-account-fields">
+            <label id="app-realm-label" class="hidden">Authentication realm<select id="app-realm"></select></label>
+            <label>Username<input id="app-username" autocomplete="username" maxlength="256" /></label>
+            <label><span id="app-password-label">Password</span><input id="app-login-password" type="password" autocomplete="current-password" maxlength="16384" /></label>
+            <label id="app-confirm-label" class="hidden">Confirm master password<input id="app-confirm-password" type="password" autocomplete="new-password" maxlength="256" /></label>
+          </div>
+        <p id="web-login-error" role="alert"></p>
+        <button id="web-login-submit" type="submit" class="primary">Sign in</button>
+        <button id="app-openid" type="button" class="hidden">Sign in with OpenID</button>
+      </form>
+    </div>
+      <div id="app-users-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="app-users-title">
+        <div class="modal"><h2 id="app-users-title">Users and Proxmox authentication</h2><p>Admin runs backups/restores and manages users. Config edits settings, connections and jobs; scheduled jobs run automatically. Read-only can view.</p>
+          <details id="proxmox-setup"><summary>Connect to Proxmox VE</summary><p>Authenticate as root@pam to create the PBS-SQL-Backup access group and a group reader with read-only permissions. The root password is never saved. Local passwords are disabled after joining. Generate emergency admin tokens locally with pbsgui-config admin-token.</p>
+            <form id="proxmox-join-form"><label>Proxmox VE URL<input id="proxmox-endpoint" type="url" required placeholder="https://pve.example:8006" /></label><button id="proxmox-preview" type="button">Preview certificate</button><pre id="proxmox-certificate"></pre><label class="check"><input id="proxmox-trust" type="checkbox" required /> I verified and accept this certificate fingerprint</label><button id="proxmox-save-trust" type="button" disabled>Save trusted certificate for existing connection</button><label><span id="proxmox-root-label">root@pam password (or authenticated Proxmox ticket)</span><input id="proxmox-root-password" type="password" autocomplete="off" required maxlength="16384" /></label><button type="submit">Connect to Proxmox</button></form><p id="proxmox-join-status" role="status"></p>
+          </details>
+          <div id="app-users-list"></div>
+          <form id="app-users-form"><label>Username<input id="app-edit-user" required autocomplete="off" maxlength="64" /></label><label>Role<select id="app-edit-role"><option value="read_only">Read-only</option><option value="config">Config</option><option value="admin">Admin</option></select></label><label>New password (required for new users; blank keeps existing)<input id="app-edit-password" type="password" autocomplete="new-password" maxlength="256" /></label><label class="check"><input id="app-edit-enabled" type="checkbox" checked /> Enabled</label><button type="submit">Save user</button></form>
+          <p id="app-users-status" role="status"></p><button id="app-users-close" type="button">Close</button>
+        </div>
+      </div>
+      <div id="app-password-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="app-password-title"><form id="app-password-form" class="modal"><h2 id="app-password-title">Change password</h2><label>Current password<input id="app-current-password" type="password" required autocomplete="current-password" /></label><label>New password<input id="app-new-password" type="password" required minlength="12" maxlength="256" autocomplete="new-password" /></label><label>Confirm new password<input id="app-new-password-confirm" type="password" required autocomplete="new-password" /></label><p id="app-password-status" role="status"></p><button type="submit">Change password and sign out</button><button id="app-password-close" type="button">Cancel</button></form></div>
+    <div id="server-path-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="server-path-title">
+      <form id="server-path-form" class="modal">
+        <h2 id="server-path-title">Server paths</h2>
+        <p>These paths are on the backup server, not this browser's computer. Enter one absolute path per line, for example <code>C:\Data</code> or <code>\\fileserver\backups</code>. The backup service must have access.</p>
+        <label>Server paths<textarea id="server-path-value" rows="4" required></textarea></label>
+        <p id="server-path-error" role="alert"></p>
+        <div class="actions"><button class="primary" type="submit">Use paths</button><button id="server-path-cancel" type="button">Cancel</button></div>
+      </form>
+    </div>
+    <script src="transport.js"></script>
+      <script src="accounts.js"></script>
+    <script src="sql-native.js"></script>
+    <script src="services.js"></script>
+  <script src="configuration.js"></script>
+  <script src="tls-settings.js"></script>
     <script src="main.js"></script>
   </body>
 </html>

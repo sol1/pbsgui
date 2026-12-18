@@ -20,7 +20,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Protocol revision, sent in `Register`; the proxy refuses agents that do not
 /// match. Bump on any incompatible frame or message change.
-pub const RELAY_PROTO_VERSION: u32 = 1;
+pub const RELAY_PROTO_VERSION: u32 = 2;
 
 /// The proxy's default relay listener port.
 pub const DEFAULT_RELAY_PORT: u16 = 8317;
@@ -46,6 +46,25 @@ pub enum Frame {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ControlMsg {
+    Manage {
+        session_id: String,
+        action: ManagedAction,
+    },
+    ManagedInfo {
+        view: serde_json::Value,
+    },
+    /// Native staging is confined to a root configured locally on the agent.
+    Stage {
+        session_id: String,
+        action: StageAction,
+        file: String,
+    },
+    StageInfo {
+        sql_root: String,
+        free_bytes: u64,
+        bytes: u64,
+        sha256: String,
+    },
     // --- agent -> proxy, control connection ---
     /// First message after connecting: authenticate and describe the agent.
     Register {
@@ -54,6 +73,8 @@ pub enum ControlMsg {
         token: String,
         version: String,
         proto: u32,
+        #[serde(default)]
+        managed: bool,
     },
     /// A device session finished on the agent (its device-loop outcome; the
     /// byte count lets the proxy cross-check the stream it received).
@@ -105,6 +126,22 @@ pub enum ControlMsg {
         ok: bool,
         error: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ManagedAction {
+    Status,
+    Configure { writer_identities: Vec<String> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageAction {
+    Prepare,
+    Info,
+    Read,
+    Remove,
 }
 
 /// Write one frame. Production code writes with the typed helpers below; this
@@ -220,6 +257,7 @@ mod tests {
                 token: "t0k3n".into(),
                 version: "0.2.0".into(),
                 proto: RELAY_PROTO_VERSION,
+                managed: false,
             }),
             Frame::Data(vec![0u8; 65536]),
             Frame::Data(Vec::new()), // empty data frames are legal

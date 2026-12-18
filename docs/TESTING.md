@@ -1,5 +1,10 @@
 # Testing
 
+For the executable test runner, scenario catalog, JSON/JUnit evidence and native
+web/CLI package tests, start with [OPERATIONAL-TESTS.md](OPERATIONAL-TESTS.md).
+The manual checks below remain the environment qualification pass for VSS,
+Always On, scheduler timing, notification delivery and SQL point-in-time recovery.
+
 pbsgui's logic is unit-tested in CI, but its core value (SQL Server backup over
 VDI, the PBS protocol against a live server, point-in-time restore) only runs on
 Windows against real SQL Server and PBS. This page makes that integration layer a

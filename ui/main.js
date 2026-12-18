@@ -1,8 +1,24 @@
 // pbsgui frontend: manage backup jobs, run them, and browse/restore snapshots.
-// Uses the global Tauri API (app.withGlobalTauri = true), so no JS build step.
+// Runs in a browser or the Tauri shell through the shared transport.
 
-const { invoke, Channel } = window.__TAURI__.core;
+const { invoke, Channel } = window.pbsgui;
 const el = (id) => document.getElementById(id);
+
+// randomUUID is restricted to secure contexts; getRandomValues also works on
+// HTTP LAN origins, which the web host supports by default. Keep UUID v4 IDs
+// cryptographically random in both transports.
+function createId() {
+  const provider = globalThis.crypto;
+  if (typeof provider?.randomUUID === "function") return provider.randomUUID();
+  if (typeof provider?.getRandomValues !== "function") {
+    throw new Error("Secure random number generation is unavailable in this browser. Use a current browser.");
+  }
+  const bytes = provider.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 let editing = null; // job being edited, or null for a new job
 let currentSources = [];
@@ -189,6 +205,7 @@ const SQL_PLAN_BADGE = {
 
 function sourceSummary(job) {
   const s = job.source || {};
+  if (s.type === "configuration") return "PBSGui configuration and credentials";
   if (s.type === "sql") {
     const plan = SQL_PLAN_LABEL[s.protection?.plan] || "backup";
     return `SQL ${plan}: ${(s.databases || []).length} db(s)`;
@@ -199,6 +216,7 @@ function sourceSummary(job) {
 function destSummary(job) {
   const d = job.destination || {};
   if (d.type === "folder") return `folder ${d.path}`;
+  if(job.source?.type==="configuration")return "PBS (password-encrypted configuration)";
   return job.encrypted ? "PBS (encrypted)" : "PBS";
 }
 
@@ -206,22 +224,29 @@ function destSummary(job) {
 function isBrowsable(job) {
   return (
     job.destination?.type === "pbs" &&
-    (job.source?.type === "files" || job.source?.type === "sql")
+    ["files","sql","configuration"].includes(job.source?.type)
   );
 }
 
 function showView(which) {
+  if (["jobs", "browse", "sql", "services", "pbs", "notify", "settings"].includes(which) && location.hash !== `#${which}`) {
+    history.pushState(null, "", `#${which}`);
+  }
   el("jobs-view").classList.toggle("hidden", which !== "jobs");
   el("editor").classList.toggle("hidden", which !== "editor");
   el("browse-view").classList.toggle("hidden", which !== "browse");
   el("sql-view").classList.toggle("hidden", which !== "sql");
+  el("services-view").classList.toggle("hidden", which !== "services");
   el("pbs-view").classList.toggle("hidden", which !== "pbs");
   el("notify-view").classList.toggle("hidden", which !== "notify");
+  el("settings-view").classList.toggle("hidden", which !== "settings");
   el("tab-jobs").classList.toggle("active", which === "jobs" || which === "editor");
   el("tab-browse").classList.toggle("active", which === "browse");
   el("tab-sql").classList.toggle("active", which === "sql");
+  el("tab-services").classList.toggle("active", which === "services");
   el("tab-pbs").classList.toggle("active", which === "pbs");
   el("tab-notify").classList.toggle("active", which === "notify");
+  el("tab-settings").classList.toggle("active", which === "settings");
 }
 
 async function checkEngine() {
@@ -343,7 +368,8 @@ function renderJobsSummary(jobs) {
 function jobBadges(job) {
   const out = [];
   const sql = job.source?.type === "sql";
-  out.push(`<span class="badge badge-src">${sql ? "SQL Server" : "Files"}</span>`);
+  out.push(`<span class="badge badge-src">${sql ? "SQL Server" : job.source?.type === "configuration" ? "PBSGui configuration" : "Files"}</span>`);
+  if (job.source?.type === "configuration") out.push('<span class="badge badge-enc">password encrypted</span>');
   if (sql && job.source.protection) {
     const plan = job.source.protection.plan;
     out.push(`<span class="badge">${escapeHtml(SQL_PLAN_BADGE[plan] || plan)}</span>`);
@@ -452,8 +478,11 @@ function showWizStep(n) {
 
 function updateSourceType() {
   const sql = el("f-source-type").value === "sql";
+  const configuration = el("f-source-type").value === "configuration";
+  el("src-configuration").classList.toggle("hidden", !configuration);
+  el("job-encryption").classList.toggle("hidden", configuration);
   el("src-sql").classList.toggle("hidden", !sql);
-  el("src-files").classList.toggle("hidden", sql);
+  el("src-files").classList.toggle("hidden", sql || configuration);
   // SQL jobs schedule from the protection plan, so the generic schedule controls
   // are hidden on the Schedule step.
   el("schedule-controls").classList.toggle("hidden", sql);
@@ -695,6 +724,7 @@ async function loadDatabasesForConn() {
       auth: conn.auth,
       password: null,
       connectionId: conn.id,
+      trustServerCertificate: conn.trust_server_certificate ?? null,
     });
     sqlDbModels = {};
     sqlDbAg = {};
@@ -752,13 +782,15 @@ async function openEditor(job) {
   editing = job || null;
   // A stable id from the start so an encryption key can be stored under it
   // before the job is first saved.
-  wizJobId = job?.id || crypto.randomUUID();
+  wizJobId = job?.id || createId();
   el("editor-title").textContent = job ? "Edit job" : "New job";
   el("f-name").value = job?.name || "";
   await populateJobPickers(job);
 
   const source = job?.source || { type: "files" };
   el("f-source-type").value = source.type;
+  el("f-config-password").value = "";
+  el("f-config-password-confirm").value = "";
   renderSources(source.type === "files" ? source.sources || [] : []);
   el("f-excludes").value = (source.type === "files" ? source.excludes || [] : []).join("\n");
   el("f-change-detection").checked = source.type === "files" ? !!source.change_detection : false;
@@ -837,6 +869,7 @@ function gatherSqlProtection() {
 }
 
 function gatherSource() {
+  if (el("f-source-type").value === "configuration") return {type:"configuration"};
   if (el("f-source-type").value === "sql") {
     const databases = Array.from(el("sql-db-pick").querySelectorAll("input:checked")).map((c) => c.value);
     return {
@@ -866,7 +899,7 @@ function gatherDestination() {
 
 function gatherJob() {
   // Encryption applies to PBS destinations only (folders get a plain .bak).
-  const encrypted = el("f-dest-type").value === "pbs" && el("f-encrypt").checked;
+  const encrypted = el("f-dest-type").value === "pbs" && el("f-encrypt").checked && el("f-source-type").value!=="configuration";
   // SQL jobs schedule themselves from their protection plan; the top-level
   // schedule is used only by file jobs.
   const isSql = el("f-source-type").value === "sql";
@@ -907,11 +940,16 @@ async function saveJob() {
   } else if (!job.destination.path) {
     return alert("Folder path is required");
   }
-  if (job.source.type === "files" && job.destination.type === "folder") {
+  if (["files","configuration"].includes(job.source.type) && job.destination.type === "folder") {
     return alert("Backing up files to a folder is not supported yet; choose PBS.");
   }
   try {
-    await invoke("save_job", { job });
+    if(job.source.type==="configuration") {
+      const password=el("f-config-password").value;
+      if(!password&&editing?.source?.type!=="configuration")return alert("Enter a recovery password with at least 12 characters.");
+      if(password!==el("f-config-password-confirm").value)return alert("Recovery passwords do not match.");
+      try {await invoke("save_configuration_job",{job,password:password||null});}finally{el("f-config-password").value="";el("f-config-password-confirm").value="";}
+    } else await invoke("save_job", { job });
   } catch (err) {
     return alert("save failed: " + err);
   }
@@ -1474,8 +1512,10 @@ async function promptRestoreTarget(database, defaultName) {
   const modal = el("rtarget-modal");
   modal.classList.remove("hidden");
   return new Promise((resolve) => {
+    el("rtarget-user").value=""; el("rtarget-pass").value="";
     const done = (result) => {
       modal.classList.add("hidden");
+      el("rtarget-pass").value="";
       el("rtarget-ok").onclick = null;
       el("rtarget-cancel").onclick = null;
       resolve(result);
@@ -1483,7 +1523,9 @@ async function promptRestoreTarget(database, defaultName) {
     el("rtarget-ok").onclick = () => {
       const targetDatabase = el("rtarget-name").value.trim();
       if (!targetDatabase) return alert("Enter a database name to restore as.");
-      done({ targetDatabase, targetConnectionId: sel.value });
+      const username=el("rtarget-user").value.trim(), password=el("rtarget-pass").value;
+      if(!username || !password) return alert("Enter separate temporary SQL restore administrator credentials.");
+      done({ targetDatabase, targetConnectionId: sel.value, restoreCredentials:{auth:{kind:el("rtarget-auth").value,username},password} });
     };
     el("rtarget-cancel").onclick = () => done(null);
   });
@@ -1500,6 +1542,7 @@ async function restoreSqlFull(jobId, database, backupTime) {
     targetDatabase: t.targetDatabase,
     point: { kind: "full", backup_time: backupTime },
     targetConnectionId: t.targetConnectionId || undefined,
+    restoreCredentials: t.restoreCredentials,
   });
 }
 
@@ -1591,6 +1634,7 @@ async function restoreSqlPit(jobId, database, unixTime) {
     targetDatabase: t.targetDatabase,
     point: { kind: "point_in_time", unix_time: unixTime },
     targetConnectionId: t.targetConnectionId || undefined,
+    restoreCredentials: t.restoreCredentials,
   });
 }
 
@@ -1706,6 +1750,66 @@ function renderSqlDatabases(databases) {
 
 // The saved connection being edited, or null when adding a new one.
 let editingSqlConn = null;
+let sqlFormId = null;
+let sqlCertAccepted = null;
+let sqlCertPreview = null;
+let sqlCertGeneration = 0;
+let sqlCertLoading = false;
+
+function sqlCertificateTarget() {
+  const server = el("sqlc-server").value.trim();
+  const text = el("sqlc-port").value.trim();
+  const port = text ? Number(text) : 1433;
+  if (!server || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Enter a SQL server and a port between 1 and 65535.");
+  return { server, port, key: `${server.toLowerCase()}|${port}` };
+}
+
+function renderSqlCertificate() {
+  const checked = el("sqlc-trust").checked && !window.pbsgui.ignoreCertificateErrors;
+  let target;
+  try { target = sqlCertificateTarget(); } catch { target = null; }
+  const accepted = checked && target && sqlCertAccepted?.target === target.key;
+  el("sqlc-cert-panel").classList.toggle("hidden", !checked);
+  el("sqlc-cert-preview").disabled = sqlCertLoading;
+  el("sqlc-cert-accept").disabled = !checked || sqlCertLoading || !sqlCertPreview || sqlCertPreview.target !== target?.key || !!accepted;
+  el("sqlc-save").disabled = el("sqlc-test").disabled = checked && (!accepted || sqlCertLoading);
+  el("sqlc-cert-status").textContent = window.pbsgui.ignoreCertificateErrors ? "Certificate verification is disabled globally in Settings." : accepted ? `Accepted certificate SHA-256: ${sqlCertAccepted.sha256}` : sqlCertLoading ? "Reading the server certificate without logging in…" : "Preview the certificate, then select Accept this certificate before testing or saving.";
+}
+
+function resetSqlCertificate() {
+  sqlCertGeneration++;
+  sqlCertAccepted = sqlCertPreview = null;
+  sqlCertLoading = false;
+  el("sqlc-cert-details").innerHTML = "";
+  renderSqlCertificate();
+}
+
+async function previewSqlCertificate() {
+  let target;
+  try { target = sqlCertificateTarget(); } catch (error) { el("sqlc-cert-status").textContent = error.message; return; }
+  const generation = ++sqlCertGeneration;
+  sqlCertAccepted = sqlCertPreview = null;
+  sqlCertLoading = true;
+  el("sqlc-cert-details").innerHTML = "";
+  renderSqlCertificate();
+  try {
+    const certificate = await invoke("preview_sql_certificate", { server: target.server, port: target.port });
+    if (generation !== sqlCertGeneration || !el("sqlc-trust").checked) return;
+    sqlCertPreview = { ...certificate, target: target.key };
+    const rows = [["Server", `${certificate.server}:${certificate.port}`], ["Subject", certificate.subject], ["Issuer", certificate.issuer], ["Valid from", certificate.not_before], ["Valid until", certificate.not_after], ["Names", certificate.dns_names.join(", ")], ["SHA-256", certificate.sha256]];
+    el("sqlc-cert-details").innerHTML = `<dl>${rows.map(([name, value]) => `<dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd>`).join("")}</dl><details><summary>Certificate PEM</summary><pre>${escapeHtml(certificate.pem)}</pre></details>`;
+  } catch (error) {
+    if (generation === sqlCertGeneration) el("sqlc-cert-details").textContent = String(error);
+  } finally {
+    if (generation === sqlCertGeneration) { sqlCertLoading = false; renderSqlCertificate(); }
+  }
+}
+
+function acceptSqlCertificate() {
+  if (!sqlCertPreview || sqlCertLoading || sqlCertPreview.target !== sqlCertificateTarget().key) return;
+  sqlCertAccepted = { sha256: sqlCertPreview.sha256, target: sqlCertPreview.target };
+  renderSqlCertificate();
+}
 
 const sqlAuthHelp = {
   integrated:
@@ -1725,6 +1829,7 @@ function needsPassword(kind) {
 // (optionally prefilled from a discovered instance).
 function openSqlConnForm(conn, prefill) {
   editingSqlConn = conn || null;
+  sqlFormId = conn?.id || createId();
   const src = conn || prefill || {};
   el("sqlc-title").textContent = conn ? `Edit "${conn.name}"` : "Add a SQL connection";
   el("sqlc-name").value = src.name || src.server || "";
@@ -1735,14 +1840,24 @@ function openSqlConnForm(conn, prefill) {
   el("sqlc-pass").value = "";
   el("sqlc-fci").checked = !!(conn ? conn.failover_cluster : prefill?.fci);
   el("sqlc-checks").innerHTML = "";
+  sqlCertGeneration++;
+  sqlCertPreview = null;
+  sqlCertLoading = false;
+  el("sqlc-trust").checked = !!conn?.trust_server_certificate;
+  sqlCertAccepted = conn?.trust_server_certificate ? { ...conn.trust_server_certificate, target: sqlCertificateTarget().key } : null;
+  el("sqlc-cert-details").innerHTML = "";
+  renderSqlCertificate();
   updateSqlAuthFields();
+  window.SqlNative.open(conn);
   el("sqlc-form").classList.remove("hidden");
   el("sqlc-form").scrollIntoView({ behavior: "smooth", block: "start" });
   el("sqlc-name").focus();
 }
 
 function closeSqlConnForm() {
+  sqlCertGeneration++;
   editingSqlConn = null;
+  window.SqlNative.clear();
   el("sqlc-form").classList.add("hidden");
   el("sqlc-pass").value = "";
 }
@@ -1764,7 +1879,7 @@ function updateSqlAuthFields() {
 }
 
 // Read the form into { connection, secret }, or throw a message to show.
-function gatherSqlConnForm() {
+function gatherSqlConnForm(provisioning = false) {
   const name = el("sqlc-name").value.trim();
   const server = el("sqlc-server").value.trim();
   if (!name || !server) throw "Enter a name and a server.";
@@ -1774,7 +1889,7 @@ function gatherSqlConnForm() {
   const kind = el("sqlc-auth").value;
   let auth = { kind };
   let secret = null;
-  if (needsPassword(kind)) {
+  if (needsPassword(kind) && !provisioning) {
     const username = el("sqlc-user").value.trim();
     if (!username) throw "Enter a username.";
     auth = { kind, username };
@@ -1782,14 +1897,20 @@ function gatherSqlConnForm() {
     if (!secret && !sqlPasswordStored()) throw "Enter a password.";
   }
   const connection = {
-    id: editingSqlConn?.id || crypto.randomUUID(),
+    id: editingSqlConn?.id || sqlFormId || createId(),
     name,
     server,
     port,
-    auth,
+    auth: provisioning ? {kind:"integrated"} : auth,
+    ...window.SqlNative.fields(),
     failover_cluster: el("sqlc-fci").checked,
     relay_agent: editingSqlConn?.relay_agent ?? null,
+    trust_server_certificate: null,
   };
+  if (el("sqlc-trust").checked) {
+    if (!window.pbsgui.ignoreCertificateErrors && (sqlCertLoading || sqlCertAccepted?.target !== sqlCertificateTarget().key)) throw "Preview and explicitly accept the SQL server certificate before testing or saving.";
+    if (!sqlCertLoading && sqlCertAccepted?.target === sqlCertificateTarget().key) connection.trust_server_certificate = { sha256: sqlCertAccepted.sha256 };
+  }
   return { connection, secret };
 }
 
@@ -1812,6 +1933,7 @@ async function testSqlConnForm() {
       password: form.secret,
       // With no new password, test with the one saved for this connection.
       connectionId: form.secret ? null : editingSqlConn?.id || null,
+      trustServerCertificate: form.connection.trust_server_certificate,
     });
     el("sqlc-checks").innerHTML = checks.map(renderCheck).join("");
   } catch (err) {
@@ -1899,19 +2021,10 @@ async function loadSqlConnections() {
     actions.className = "job-actions";
     actions.append(
       mkbtn("Edit", "", () => openSqlConnForm(conn)),
-      // Bind the connection's VDI byte stream to a relay agent on the SQL
-      // host (this machine then acts as the proxy and carries the backup
-      // CPU). Empty input unbinds; T-SQL always goes direct.
-      mkbtn("Relay", "", async () => {
-        const current = conn.relay_agent || "";
-        const answer = prompt(
-          `Relay agent for "${conn.name}" (the name from 'pbsgui-engine relay add-agent' ` +
-            "on this machine; leave empty for a local instance with no relay):",
-          current
-        );
-        if (answer === null) return;
-        const relay_agent = answer.trim() || null;
+      mkbtn("Backup service", "", async () => {
         try {
+          const relay_agent=await window.BackupServices.choose(conn.relay_agent);
+          if(relay_agent===undefined)return;
           await invoke("save_sql_connection", {
             connection: { ...conn, relay_agent },
             secret: null,
@@ -1978,70 +2091,246 @@ async function loadRelayAgents() {
 // --- PBS servers --------------------------------------------------------
 
 let editingPbs = null; // id of the server being edited, or null
+let pbsGeneration = 0;
+let pbsBusy = false;
+let pbsCertificate = null;
+let pbsAccepted = null;
+let pbsStoredIdentity = null;
+
+function pbsAdvanced() { return el("pbs-advanced-mode").checked; }
+
+function readPbsTarget() {
+  let host = el("pbs-host").value.trim();
+  if (host.includes("://")) {
+    const url = new URL(host);
+    if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Enter a PBS hostname or HTTPS address without credentials or a path.");
+    el("pbs-host").value = host = url.hostname.replace(/^\[|\]$/g, "");
+    el("pbs-port").value = url.port || "443";
+  }
+  const authority = host.match(/^\[([^\]]+)\]:(\d+)$/) || host.match(/^([^:]+):(\d+)$/);
+  if (authority) { el("pbs-port").value = authority[2]; el("pbs-host").value = host = authority[1]; }
+  host = host.replace(/^\[|\]$/g, "");
+  const port = Number(el("pbs-port").value);
+  if (!host || /[\s/@?#\\]/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Enter the server hostname/IP and a port between 1 and 65535.");
+  return { host, port, key: JSON.stringify([host.toLowerCase(), port]) };
+}
+
+function readPbsSetup() {
+  const { host, port } = readPbsTarget();
+  const setup = { host, port, username: el("pbs-username").value.trim(), realm: el("pbs-realm").value.trim(), token_name: el("pbs-token-name").value.trim() };
+  for (const [name, value] of [["User", setup.username], ["Realm", setup.realm], ["API token name", setup.token_name]]) {
+    if (!value || /[\s/!:\\]/.test(value)) throw new Error(`Enter ${name} separately, without whitespace, /, ! or :.`);
+  }
+  if (setup.realm.includes("@") || setup.token_name.includes("@")) throw new Error("Enter the user, realm and token name in their separate fields.");
+  return setup;
+}
+
+function pbsIdentityKey(setup) { return JSON.stringify([setup.host.toLowerCase(), setup.port, setup.username, setup.realm, setup.token_name]); }
+
+function pbsDestination() {
+  const manual = el("pbs-manual-destination").checked;
+  const datastore = el(manual ? "pbs-datastore-manual" : "pbs-datastore").value.trim();
+  const namespace = el(manual ? "pbs-namespace-manual" : "pbs-namespace").value.trim().replace(/^\/+|\/+$/g, "");
+  if (!datastore || datastore === "." || datastore === ".." || /[\x00-\x1f/\\:]/.test(datastore)) throw new Error("Select a datastore or enter its name manually.");
+  if (namespace && (/[\x00-\x1f\\:]/.test(namespace) || namespace.split("/").some((part) => !part || part === "." || part === ".."))) throw new Error("Enter a namespace such as team/project, or leave it blank for root.");
+  return { datastore, namespace };
+}
+
+function pbsRepository(setup, destination) {
+  const host = setup.host.includes(":") ? `[${setup.host}]` : setup.host;
+  return `${setup.username}@${setup.realm}!${setup.token_name}@${host}:${setup.port}:${destination.datastore}${destination.namespace ? `/${destination.namespace}` : ""}`;
+}
+
+function updatePbsControls() {
+  const advanced = pbsAdvanced();
+  el("pbs-guided-connection").classList.toggle("hidden", advanced);
+  el("pbs-guided-steps").classList.toggle("hidden", advanced);
+  el("pbs-advanced-fields").classList.toggle("hidden", !advanced);
+  el("pbs-guided-connection").disabled = advanced || pbsBusy;
+  el("pbs-guided-steps").disabled = advanced;
+  el("pbs-advanced-fields").disabled = !advanced || pbsBusy;
+  for (const id of ["pbs-name", "pbs-secret", "pbs-advanced-mode", "pbs-clear", "pbs-datastore", "pbs-namespace", "pbs-manual-destination", "pbs-datastore-manual", "pbs-namespace-manual"]) el(id).disabled = pbsBusy;
+  el("pbs-save").textContent = advanced ? "Save server" : "Test and save server";
+  el("pbs-destination-pickers").classList.toggle("hidden", el("pbs-manual-destination").checked);
+  el("pbs-destination-manual").classList.toggle("hidden", !el("pbs-manual-destination").checked);
+  let target, setup, destination;
+  try { target = readPbsTarget(); } catch { /* incomplete form */ }
+  try { setup = readPbsSetup(); } catch { /* incomplete form */ }
+  try { destination = pbsDestination(); } catch { /* incomplete form */ }
+  const accepted = window.pbsgui.ignoreCertificateErrors || (!!target && pbsAccepted?.target === target.key);
+  const credential = !!el("pbs-secret").value || !!(editingPbs && setup && pbsStoredIdentity === pbsIdentityKey(setup));
+  el("pbs-cert-preview").disabled = pbsBusy || !target;
+  el("pbs-cert-accept").disabled = pbsBusy || !pbsCertificate || pbsCertificate.target !== target?.key || accepted;
+  el("pbs-load-destinations").disabled = pbsBusy || !setup || !accepted || !credential;
+  el("pbs-save").disabled = el("pbs-test").disabled = pbsBusy || (!advanced && (!setup || !destination || !accepted || !credential));
+  el("pbs-cert-status").textContent = window.pbsgui.ignoreCertificateErrors ? "Certificate verification is disabled globally in Settings." : accepted ? `Accepted SHA-256: ${pbsAccepted.sha256}` : "Preview and accept the server certificate before sending the token.";
+  el("pbs-destination-summary").textContent = setup && destination ? `${setup.host}:${setup.port} → ${destination.datastore} / ${destination.namespace || "root namespace"}` : "";
+  if (!advanced && setup && destination) {
+    el("pbs-repository").value = pbsRepository(setup, destination);
+    el("pbs-fingerprint").value = accepted ? pbsAccepted?.sha256 || "" : "";
+  }
+}
+
+function resetPbsCertificate() {
+  pbsGeneration++;
+  pbsCertificate = pbsAccepted = null;
+  pbsBusy = false;
+  el("pbs-cert-details").innerHTML = "";
+  el("pbs-datastore").innerHTML = '<option value="">Select a datastore</option>';
+  el("pbs-namespace").innerHTML = '<option value="">Root namespace</option>';
+  el("pbs-destination-status").textContent = "";
+  updatePbsControls();
+}
+
+async function previewPbsCertificate() {
+  let target;
+  try { target = readPbsTarget(); } catch (error) { el("pbs-cert-status").textContent = error.message; return; }
+  const generation = ++pbsGeneration;
+  pbsCertificate = pbsAccepted = null;
+  pbsBusy = true; updatePbsControls();
+  el("pbs-cert-status").textContent = "Reading the server certificate without sending credentials…";
+  el("pbs-cert-details").innerHTML = "";
+  try {
+    const cert = await invoke("preview_pbs_certificate", { host: target.host, port: target.port });
+    if (generation !== pbsGeneration) return;
+    pbsCertificate = { ...cert, target: target.key };
+    const rows = [["Server", `${cert.server}:${cert.port}`], ["Subject", cert.subject], ["Issuer", cert.issuer], ["Valid from", cert.not_before], ["Valid until", cert.not_after], ["Names", cert.dns_names.join(", ")], ["SHA-256", cert.sha256]];
+    el("pbs-cert-details").innerHTML = `<dl>${rows.map(([name, value]) => `<dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd>`).join("")}</dl><details><summary>Certificate PEM</summary><pre>${escapeHtml(cert.pem)}</pre></details>`;
+  } catch (error) { if (generation === pbsGeneration) el("pbs-cert-details").textContent = String(error); }
+  finally { if (generation === pbsGeneration) { pbsBusy = false; updatePbsControls(); } }
+}
+
+function acceptPbsCertificate() {
+  if (!pbsCertificate || pbsBusy || pbsCertificate.target !== readPbsTarget().key) return;
+  pbsAccepted = { sha256: pbsCertificate.sha256, target: pbsCertificate.target };
+  updatePbsControls();
+}
+
+async function loadPbsDestinations() {
+  let connection, target;
+  try {
+    connection = readPbsSetup(); target = readPbsTarget();
+    if (!window.pbsgui.ignoreCertificateErrors && pbsAccepted?.target !== target.key) throw new Error("Preview and accept this server's certificate first.");
+  } catch (error) { el("pbs-destination-status").textContent = error.message; return; }
+  const generation = ++pbsGeneration;
+  const previousNamespace = el("pbs-namespace").value;
+  const datastore = el("pbs-manual-destination").checked ? el("pbs-datastore-manual").value.trim() : el("pbs-datastore").value || null;
+  pbsBusy = true; updatePbsControls();
+  el("pbs-destination-status").textContent = "Connecting and listing destinations available to this token…";
+  try {
+    const result = await invoke("browse_pbs", { connection, fingerprint: pbsAccepted?.sha256 || "", secret: el("pbs-secret").value || null, serverId: editingPbs, datastore });
+    if (generation !== pbsGeneration) return;
+    el("pbs-datastore").innerHTML = result.datastores.map((store) => `<option value="${escapeHtml(store)}">${escapeHtml(store)}</option>`).join("") || '<option value="">No accessible datastores</option>';
+    el("pbs-datastore").value = result.selected_datastore || "";
+    const namespaces = result.namespaces.length ? result.namespaces : [""];
+    el("pbs-namespace").innerHTML = namespaces.map((ns) => `<option value="${escapeHtml(ns)}">${escapeHtml(ns || "Root namespace")}</option>`).join("");
+    el("pbs-namespace").value = namespaces.includes(previousNamespace) ? previousNamespace : namespaces[0];
+    el("pbs-destination-status").textContent = result.warnings.join(" ") || (result.datastores.length ? "Choose a datastore and namespace, then test and save." : "No destinations are visible to this token. Check its DatastoreBackup permissions, or enter a destination manually.");
+  } catch (error) { if (generation === pbsGeneration) el("pbs-destination-status").textContent = String(error); }
+  finally { if (generation === pbsGeneration) { pbsBusy = false; updatePbsControls(); } }
+}
+
+function gatherPbsForm(requireName = true) {
+  const name = el("pbs-name").value.trim();
+  if (requireName && !name) throw new Error("Enter a name for this PBS server.");
+  let repository = el("pbs-repository").value.trim(), fingerprint = el("pbs-fingerprint").value.trim();
+  if (!pbsAdvanced()) {
+    const setup = readPbsSetup(), target = readPbsTarget();
+    if (!window.pbsgui.ignoreCertificateErrors && pbsAccepted?.target !== target.key) throw new Error("Preview and explicitly accept this PBS server's certificate.");
+    repository = pbsRepository(setup, pbsDestination()); fingerprint = pbsAccepted?.sha256 || "";
+    if (!el("pbs-secret").value && pbsStoredIdentity !== pbsIdentityKey(setup)) throw new Error("Enter the API token secret for this server and identity.");
+  }
+  if (!repository || (!fingerprint && !window.pbsgui.ignoreCertificateErrors)) throw new Error("Enter the repository and fingerprint, or use guided setup.");
+  const secret = el("pbs-secret").value || null;
+  if (!editingPbs && !secret) throw new Error("An API token secret is required for a new server.");
+  return { server: { id: editingPbs || createId(), name: name || "PBS", repository, fingerprint }, secret };
+}
 
 function resetPbsForm() {
+  pbsGeneration++;
+  pbsBusy = false; pbsCertificate = pbsAccepted = pbsStoredIdentity = null;
   editingPbs = null;
   el("pbs-name").value = "";
   el("pbs-repository").value = "";
   el("pbs-fingerprint").value = "";
   el("pbs-secret").value = "";
   el("pbs-secret-note").textContent = "";
+  el("pbs-advanced-mode").checked = false;
+  el("pbs-host").value = el("pbs-username").value = el("pbs-token-name").value = "";
+  el("pbs-realm").value = "pbs"; el("pbs-port").value = "8007";
+  el("pbs-manual-destination").checked = false;
+  el("pbs-datastore-manual").value = el("pbs-namespace-manual").value = "";
+  el("pbs-cert-details").innerHTML = "";
+  el("pbs-datastore").innerHTML = '<option value="">Select a datastore</option>';
+  el("pbs-namespace").innerHTML = '<option value="">Root namespace</option>';
+  el("pbs-destination-status").textContent = "";
+  updatePbsControls();
 }
 
-function editPbsServer(server) {
+async function editPbsServer(server) {
+  resetPbsForm();
   editingPbs = server.id;
   el("pbs-name").value = server.name;
   el("pbs-repository").value = server.repository;
   el("pbs-fingerprint").value = server.fingerprint;
   el("pbs-secret").value = "";
   el("pbs-secret-note").textContent = "leave blank to keep the saved secret";
+  el("pbs-advanced-mode").checked = true;
+  const generation = ++pbsGeneration;
+  pbsBusy = true; updatePbsControls();
+  try {
+    const parts = await invoke("parse_pbs_repository", { repository: server.repository });
+    if (generation !== pbsGeneration) return;
+    for (const [id, value] of Object.entries({ "pbs-host": parts.connection.host, "pbs-port": parts.connection.port, "pbs-username": parts.connection.username, "pbs-realm": parts.connection.realm, "pbs-token-name": parts.connection.token_name })) el(id).value = String(value);
+    pbsStoredIdentity = pbsIdentityKey(parts.connection);
+    pbsAccepted = { sha256: server.fingerprint, target: readPbsTarget().key };
+    el("pbs-datastore").innerHTML = `<option value="${escapeHtml(parts.datastore)}">${escapeHtml(parts.datastore)}</option>`;
+    el("pbs-datastore").value = parts.datastore;
+    el("pbs-namespace").innerHTML = `<option value="${escapeHtml(parts.namespace || "")}">${escapeHtml(parts.namespace || "Root namespace")}</option>`;
+    el("pbs-namespace").value = parts.namespace || "";
+    el("pbs-datastore-manual").value = parts.datastore; el("pbs-namespace-manual").value = parts.namespace || "";
+    el("pbs-advanced-mode").checked = false;
+  } catch { /* Preserve legacy/manual repositories in Advanced mode. */ }
+  finally { if (generation === pbsGeneration) { pbsBusy = false; updatePbsControls(); } }
 }
 
 async function savePbsServer(event) {
   event.preventDefault();
-  const server = {
-    id: editingPbs || crypto.randomUUID(),
-    name: el("pbs-name").value.trim(),
-    repository: el("pbs-repository").value.trim(),
-    fingerprint: el("pbs-fingerprint").value.trim(),
-  };
-  if (!server.name || !server.repository || !server.fingerprint) {
-    return alert("Name, repository, and fingerprint are required.");
-  }
-  const secretVal = el("pbs-secret").value;
-  const secret = secretVal ? secretVal : null;
-  if (!editingPbs && !secret) return alert("A token secret is required for a new server.");
+  if (pbsBusy) return;
+  let form;
+  try { form = gatherPbsForm(); } catch (error) { alert(error.message); return; }
+  const { server, secret } = form;
+  const generation = ++pbsGeneration;
+  pbsBusy = true; updatePbsControls();
   try {
+    if (!pbsAdvanced()) await invoke("test_pbs_server", { server, secret });
     await invoke("save_pbs_server", { server, secret });
   } catch (err) {
     return alert("save failed: " + err);
-  }
-  resetPbsForm();
+  } finally { if (generation === pbsGeneration) { pbsBusy = false; updatePbsControls(); } }
+  if (generation === pbsGeneration) resetPbsForm();
   loadPbsServers();
 }
 
 // Validate the PBS server the form currently describes (typed secret, or stored).
 async function testPbsForm() {
-  const server = {
-    id: editingPbs || crypto.randomUUID(),
-    name: el("pbs-name").value.trim() || "PBS",
-    repository: el("pbs-repository").value.trim(),
-    fingerprint: el("pbs-fingerprint").value.trim(),
-  };
-  if (!server.repository || !server.fingerprint) {
-    return alert("Enter the repository and fingerprint to test.");
-  }
-  const secret = el("pbs-secret").value || null;
+  if (pbsBusy) return;
+  let form;
+  try { form = gatherPbsForm(false); } catch (error) { alert(error.message); return; }
+  const { server, secret } = form;
+  const generation = ++pbsGeneration;
   const note = el("pbs-test-note");
   note.className = "pbs-status muted";
   note.textContent = "testing...";
+  pbsBusy = true; updatePbsControls();
   try {
-    note.textContent = await invoke("test_pbs_server", { server, secret });
+    const message = await invoke("test_pbs_server", { server, secret });
+    if (generation !== pbsGeneration) return;
+    note.textContent = message;
     note.className = "pbs-status pbs-ok";
   } catch (err) {
-    note.textContent = String(err);
-    note.className = "pbs-status pbs-bad";
-  }
+    if (generation === pbsGeneration) { note.textContent = String(err); note.className = "pbs-status pbs-bad"; }
+  } finally { if (generation === pbsGeneration) { pbsBusy = false; updatePbsControls(); } }
 }
 
 async function loadPbsServers() {
@@ -2375,7 +2664,212 @@ async function discoverSql() {
   }
 }
 
-window.addEventListener("DOMContentLoaded", () => {
+// Web-host settings are independent of the backup engine and desktop transport.
+let webSettingsSnapshot = null;
+let webSettingsBusy = false;
+let webSettingsRestarting = false;
+
+function settingsStatus(message, kind = "") {
+  el("settings-status").textContent = message;
+  el("settings-status").dataset.kind = kind;
+}
+
+function settingsControls() {
+  for (const id of ["settings-save", "settings-test", "settings-machine", "settings-reload", "settings-restart", "settings-cert-install", "settings-listen", "settings-tls", "settings-session", "settings-url", "settings-restrict", "settings-firewall-enable"]) {
+    el(id).disabled = webSettingsBusy || webSettingsRestarting || (!webSettingsSnapshot && id !== "settings-reload");
+  }
+  const upload = webSettingsSnapshot?.active.enforce_tls && location.protocol === "https:";
+  for (const id of ["settings-cert-file", "settings-key-file", "settings-cert-install"]) {
+    el(id).disabled = webSettingsBusy || webSettingsRestarting || !upload;
+  }
+  el("settings-restart").disabled ||= !webSettingsSnapshot?.can_restart || webSettingsSnapshot?.restart_in_progress;
+}
+
+function renderWebSettings(view) {
+  webSettingsSnapshot = view;
+  el("settings-deployment").textContent = `Deployment: ${view.deployment_version || "Unavailable"}`;
+  el("settings-firewall-command").value = view.firewall_command || "";
+  el("settings-firewall-target").textContent = `Run in elevated PowerShell on ${view.firewall_target || "this PBSGui server"}.`;
+  el("settings-reconnect").classList.add("hidden");
+  const saved = view.saved;
+  el("settings-listen").value = saved.listen;
+  el("settings-tls").checked = saved.enforce_tls;
+  el("settings-session").value = saved.session_minutes;
+  el("settings-url").value = saved.public_url;
+  el("settings-restrict").checked = saved.restrict_public_url;
+  el("settings-active").textContent = `Running listener: ${view.active.listen}, ${view.active.enforce_tls ? "HTTPS" : "HTTP"}, sessions ${view.active.session_minutes} minutes.`;
+  const mode = view.certificate.mode === "machine" ? "Automatic machine certificate" : "Installed certificate";
+  const certificateNote = view.certificate.mode === "machine" ? "The automatic identity is generated when TLS starts." : "Fingerprint unavailable. Install a replacement or check the selected pair locally with pbsgui-config.";
+  el("settings-cert-summary").textContent = `${mode}\n${view.certificate.fingerprint_sha256 ? `SHA-256: ${view.certificate.fingerprint_sha256}` : certificateNote}`;
+  el("settings-cert-help").textContent = view.active.enforce_tls && location.protocol === "https:"
+    ? "Choose a matching PEM certificate and private key (up to 256 KiB each). Installing them leaves TLS enforcement unchanged."
+    : "Enable TLS, save and restart with the automatic machine certificate before uploading a replacement. Alternatively, install the pair locally with pbsgui-config.";
+  el("settings-pending").textContent = view.restart_required
+    ? "Saved settings differ from the running interface. Restart to apply them and revoke existing browser sessions."
+    : "Saved settings match the running interface. Restarting also revokes existing browser sessions.";
+  if (!view.can_restart) el("settings-pending").textContent += " This embedded host must be restarted locally.";
+  if (view.last_restart_error) settingsStatus(view.last_restart_error, "error");
+  settingsControls();
+}
+
+async function settingsWork(action) {
+  if (webSettingsBusy || webSettingsRestarting) return;
+  webSettingsBusy = true;
+  settingsControls();
+  try { await action(); }
+  catch (error) { settingsStatus(String(error.message || error), "error"); }
+  finally { webSettingsBusy = false; settingsControls(); }
+}
+
+async function loadWebSettings() {
+  await settingsWork(async () => {
+    settingsStatus("Loading settings...");
+    renderWebSettings(await window.pbsgui.webSettings.get());
+    if (!webSettingsSnapshot.last_restart_error) settingsStatus("Settings loaded.");
+  });
+}
+
+async function saveWebSettings(event) {
+  event.preventDefault();
+  if (!webSettingsSnapshot) return;
+  await settingsWork(async () => {
+    const session = Number(el("settings-session").value);
+    if (!Number.isInteger(session) || session < 1 || session > 1440) throw new Error("Session timeout must be 1–1440 minutes.");
+    const view = await window.pbsgui.webSettings.save({
+      revision: webSettingsSnapshot.revision,
+      listen: el("settings-listen").value.trim(),
+      enforce_tls: el("settings-tls").checked,
+      session_minutes: session,
+      public_url: el("settings-url").value.trim(),
+      restrict_public_url: el("settings-restrict").checked,
+    });
+    renderWebSettings(view);
+    settingsStatus("Settings saved. Restart the web interface to apply them.", "ok");
+  });
+}
+
+async function installWebCertificate(event) {
+  event.preventDefault();
+  if (!webSettingsSnapshot) return;
+  await settingsWork(async () => {
+    try {
+      if (!webSettingsSnapshot.active.enforce_tls || location.protocol !== "https:") throw new Error("Certificate uploads require the active HTTPS interface.");
+      const certificate = el("settings-cert-file").files[0];
+      const key = el("settings-key-file").files[0];
+      if (!certificate || !key) throw new Error("Choose both a certificate and a private-key PEM file.");
+      if (certificate.size > 256 * 1024 || key.size > 256 * 1024) throw new Error("Each PEM file must be at most 256 KiB.");
+      const view = await window.pbsgui.webSettings.installCertificate({
+        revision: webSettingsSnapshot.revision,
+        certificate_pem: await certificate.text(), private_key_pem: await key.text(),
+      });
+      renderWebSettings(view);
+      settingsStatus("Certificate installed. TLS enforcement is unchanged. Restart to use it.", "ok");
+    } finally {
+      el("settings-cert-file").value = "";
+      el("settings-key-file").value = "";
+    }
+  });
+}
+
+async function selectMachineCertificate() {
+  if (!webSettingsSnapshot) return;
+  await settingsWork(async () => {
+    renderWebSettings(await window.pbsgui.webSettings.useMachineCertificate(webSettingsSnapshot.revision));
+    settingsStatus("Automatic machine certificate selected. TLS enforcement is unchanged. Restart to apply.", "ok");
+  });
+}
+
+function settingsUrl(options, current = location.href) {
+  if (options.restrict_public_url) return options.public_url;
+  const next = new URL(current);
+  const listener = new URL(`http://${options.listen}`);
+  next.protocol = options.enforce_tls ? "https:" : "http:";
+  if (!["0.0.0.0", "[::]"].includes(listener.hostname)) next.hostname = listener.hostname;
+  next.port = options.listen.match(/:(\d+)$/)[1];
+  next.pathname = "/";
+  next.search = "";
+  next.hash = "#settings";
+  return next.href;
+}
+
+async function restartWebSettings() {
+  if (!webSettingsSnapshot) return;
+  const plaintext = webSettingsSnapshot.active.enforce_tls && !webSettingsSnapshot.saved.enforce_tls;
+  if (!confirm(`Restart the web interface and end all browser sessions?${plaintext ? " The saved configuration uses unencrypted HTTP." : ""}`)) return;
+  await settingsWork(async () => {
+    const next = settingsUrl(webSettingsSnapshot.saved);
+    await window.pbsgui.webSettings.restart(webSettingsSnapshot.revision);
+    webSettingsRestarting = true;
+    el("settings-next-url").href = next;
+    el("settings-next-url").textContent = next;
+    el("settings-next-url").onclick = (event) => {
+      event.preventDefault();
+      const current = new URL(location.href);
+      const destination = new URL(next);
+      if (destination.origin === current.origin && destination.pathname === current.pathname && destination.search === current.search) location.reload();
+      else location.assign(destination.href);
+    };
+    el("settings-reconnect").classList.remove("hidden");
+    settingsStatus("Restart accepted. Open the interface at the address below and sign in again. A self-signed machine certificate may require browser trust.", "ok");
+  });
+}
+
+async function testWebSettings() {
+  await settingsWork(async () => {
+    const report = await window.pbsgui.webSettings.test();
+    el("settings-checks").innerHTML = report.checks.map((check) => renderCheck({ name: check.name, status: check.passed ? "ok" : "fail", detail: check.detail, hint: null })).join("")
+      + report.warnings.map((warning) => `<p class="muted">${escapeHtml(warning)}</p>`).join("");
+    settingsStatus("Active listener tests completed. Local checks cannot prove inbound firewall or routing access.");
+  });
+}
+
+async function copyWebFirewallCommand() {
+  const input = el("settings-firewall-command");
+  if (!input.value) return;
+  try {
+    if (globalThis.navigator?.clipboard?.writeText) await navigator.clipboard.writeText(input.value);
+    else {
+      input.focus(); input.select();
+      if (typeof document.execCommand !== "function" || !document.execCommand("copy")) {
+        el("settings-firewall-result").textContent = "Command selected. Copy it and run it in elevated PowerShell on this PBSGui server.";
+        return;
+      }
+    }
+    el("settings-firewall-result").textContent = "Copied. Run in elevated PowerShell on this PBSGui server.";
+  } catch { input.focus(); input.select(); el("settings-firewall-result").textContent = "Command selected. Copy it manually and run it in elevated PowerShell on this PBSGui server."; }
+}
+
+async function enableWebFirewall() {
+  if (!webSettingsSnapshot) return;
+  await settingsWork(async () => {
+    const report = await window.pbsgui.webSettings.firewall(webSettingsSnapshot.revision);
+    el("settings-firewall-command").value = report.command;
+    el("settings-firewall-result").textContent = report.message;
+    settingsStatus(report.success ? "Automatic firewall operation completed. Verify inbound access from another machine." : "Automatic firewall operation failed. Copy the displayed command and run it manually on the server.", report.success ? "ok" : "error");
+  });
+}
+
+window.addEventListener("DOMContentLoaded", async () => {
+  const display = el("display-mode");
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const applyDisplay = () => {
+    document.documentElement.dataset.theme = display.value === "system" ? (media.matches ? "dark" : "light") : display.value;
+  };
+  try { display.value = localStorage.getItem("pbsgui-display-mode") || "system"; } catch { /* optional browser storage */ }
+  if (!["system", "light", "dark"].includes(display.value)) display.value = "system";
+  display.onchange = () => {
+    try { localStorage.setItem("pbsgui-display-mode", display.value); } catch { /* optional browser storage */ }
+    applyDisplay();
+  };
+  media.addEventListener("change", applyDisplay);
+  window.addEventListener("storage", (event) => {
+    if (event.key === "pbsgui-display-mode") {
+      display.value = ["system", "light", "dark"].includes(event.newValue) ? event.newValue : "system";
+      applyDisplay();
+    }
+  });
+  applyDisplay();
+  await window.pbsgui.ready;
   el("tab-jobs").onclick = () => showView("jobs");
   el("tab-browse").onclick = () => {
     showView("browse");
@@ -2386,6 +2880,7 @@ window.addEventListener("DOMContentLoaded", () => {
     loadSqlConnections();
     loadRelayAgents();
   };
+  el("tab-services").onclick = () => { showView("services"); window.BackupServices.load(); };
   el("tab-pbs").onclick = () => {
     showView("pbs");
     loadPbsServers();
@@ -2395,15 +2890,48 @@ window.addEventListener("DOMContentLoaded", () => {
     loadNotifications();
     loadMetrics();
   };
+  if (window.pbsgui.webSettings) {
+    el("tab-settings").classList.remove("hidden");
+    el("tab-settings").onclick = () => { showView("settings"); loadWebSettings(); };
+    el("settings-reload").onclick = loadWebSettings;
+    el("settings-form").onsubmit = saveWebSettings;
+    el("settings-cert-form").onsubmit = installWebCertificate;
+    el("settings-machine").onclick = selectMachineCertificate;
+    el("settings-restart").onclick = restartWebSettings;
+    el("settings-test").onclick = testWebSettings;
+    el("settings-firewall-copy").onclick = copyWebFirewallCommand;
+    el("settings-firewall-enable").onclick = enableWebFirewall;
+  }
   el("discover-sql").onclick = discoverSql;
   el("add-sql-conn").onclick = () => openSqlConnForm(null, null);
   el("sqlc-form").onsubmit = submitSqlConnForm;
   el("sqlc-auth").onchange = updateSqlAuthFields;
+  el("sqlc-trust").onchange = () => { resetSqlCertificate(); if (el("sqlc-trust").checked) previewSqlCertificate(); };
+  el("sqlc-server").addEventListener("input", resetSqlCertificate);
+  el("sqlc-port").addEventListener("input", resetSqlCertificate);
+  el("sqlc-cert-preview").onclick = previewSqlCertificate;
+  el("sqlc-cert-accept").onclick = acceptSqlCertificate;
   el("sqlc-test").onclick = testSqlConnForm;
   el("sqlc-cancel").onclick = closeSqlConnForm;
   el("pbs-form").addEventListener("submit", savePbsServer);
   el("pbs-test").onclick = testPbsForm;
   el("pbs-clear").onclick = resetPbsForm;
+  el("pbs-advanced-mode").onchange = updatePbsControls;
+  el("pbs-cert-preview").onclick = previewPbsCertificate;
+  el("pbs-cert-accept").onclick = acceptPbsCertificate;
+  el("pbs-load-destinations").onclick = loadPbsDestinations;
+  for (const id of ["pbs-host", "pbs-port"]) el(id).addEventListener("input", resetPbsCertificate);
+  for (const id of ["pbs-username", "pbs-realm", "pbs-token-name", "pbs-secret", "pbs-datastore-manual", "pbs-namespace-manual"]) el(id).addEventListener("input", updatePbsControls);
+  el("pbs-datastore").onchange = loadPbsDestinations;
+  el("pbs-namespace").onchange = updatePbsControls;
+  el("pbs-manual-destination").onchange = () => {
+    if (el("pbs-manual-destination").checked) {
+      if (!el("pbs-datastore-manual").value) el("pbs-datastore-manual").value = el("pbs-datastore").value;
+      if (!el("pbs-namespace-manual").value) el("pbs-namespace-manual").value = el("pbs-namespace").value;
+    }
+    updatePbsControls();
+  };
+  resetPbsForm();
   el("notify-form").addEventListener("submit", saveNotifications);
   el("n-email-enabled").onchange = updateNotifyFields;
   el("n-webhook-enabled").onchange = updateNotifyFields;
@@ -2412,7 +2940,7 @@ window.addEventListener("DOMContentLoaded", () => {
   el("n-test-email").onclick = () => testNotificationChannel("email");
   el("n-test-webhook").onclick = () => testNotificationChannel("webhook");
   el("new-job").onclick = () => openEditor(null);
-  el("cancel-edit").onclick = () => showView("jobs");
+  el("cancel-edit").onclick = () => {el("f-config-password").value="";el("f-config-password-confirm").value="";showView("jobs");};
   el("wiz-next").onclick = () => showWizStep(wizStep + 1);
   el("wiz-back").onclick = () => showWizStep(wizStep - 1);
   el("wiz-save").onclick = saveJob;
@@ -2460,6 +2988,15 @@ window.addEventListener("DOMContentLoaded", () => {
     .then((v) => (el("build-info").textContent = v))
     .catch(() => {});
   loadJobs();
+  const restoreView = () => {
+    const view = location.hash.slice(1);
+    const tab = el(`tab-${view}`);
+    if (tab) tab.click();
+    else showView("jobs");
+  };
+  window.addEventListener("popstate", restoreView);
+  window.addEventListener("pbsgui-signed-in", () => { webSettingsRestarting = false; checkEngine(); loadJobs(); restoreView(); });
+  restoreView();
   // Keep the jobs list aware of runs in progress, including ones the scheduler
   // started in the background, so opening the app shows a backup still running.
   startRunningPoll();

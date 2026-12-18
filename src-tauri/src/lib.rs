@@ -14,6 +14,109 @@ use pbsgui_ipc::{
     DEFAULT_SOCKET,
 };
 use tauri::ipc::Channel;
+static APP_SESSION: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+fn authorize_request(request: Request) -> Result<Request, String> {
+    let token = APP_SESSION
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "Sign in with your application username and password".to_string())?;
+    Ok(Request::Authenticated {
+        token,
+        request: Box::new(request),
+    })
+}
+
+async fn request_raw(request: Request) -> Result<Vec<Reply>, String> {
+    ensure_engine().await?;
+    let name = pbsgui_ipc::socket_name(DEFAULT_SOCKET).map_err(|e| e.to_string())?;
+    let mut replies = Vec::new();
+    pbsgui_ipc::send_request(name, &request, |r| replies.push(r))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(e) = first_error(&replies) {
+        return Err(e);
+    }
+    Ok(replies)
+}
+#[tauri::command]
+async fn app_auth(request: Request) -> Result<serde_json::Value, String> {
+    let logout = matches!(&request, Request::AuthLogout);
+    let request = match request {
+        r @ (Request::AuthStatus
+        | Request::AuthProvider
+        | Request::AuthOpenIdStart { .. }
+        | Request::AuthOpenIdFinish { .. }
+        | Request::AuthProxmox { .. }
+        | Request::AuthUnlock { .. }
+        | Request::AuthLogin { .. }
+        | Request::AuthBootstrap { .. }) => r,
+        r @ (Request::AuthWhoami | Request::AuthLogout) => authorize_request(r)?,
+        _ => return Err("Unsupported authentication operation".into()),
+    };
+    let result = request_raw(request).await;
+    if logout {
+        *APP_SESSION.lock().unwrap() = None;
+    }
+    let reply = result?
+        .into_iter()
+        .last()
+        .ok_or("Engine returned no reply")?;
+    if logout {
+        *APP_SESSION.lock().unwrap() = None;
+    }
+    match reply {
+        Reply::ProxmoxAuth { view } => {
+            Ok(serde_json::json!({"authenticated":false,"provider":view}))
+        }
+        Reply::AuthSession {
+            token,
+            user,
+            expires_unix,
+        } => {
+            *APP_SESSION.lock().unwrap() = Some(token);
+            Ok(serde_json::json!({"authenticated":true,"user":user,"expires_unix":expires_unix}))
+        }
+        Reply::AuthUser { user } => Ok(serde_json::json!({"authenticated":true,"user":user})),
+        Reply::AuthStatus { initialized } => {
+            Ok(serde_json::json!({"authenticated":false,"initialized":initialized}))
+        }
+        _ => Ok(serde_json::json!({"authenticated":false})),
+    }
+}
+#[tauri::command]
+async fn app_request(request: Request) -> Result<serde_json::Value, String> {
+    if matches!(
+        &request,
+        Request::SqlProvisionPreview { .. } | Request::SqlProvisionApply { .. }
+    ) {
+        let token = APP_SESSION
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or("Application sign-in required")?;
+        let executable = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .parent()
+            .ok_or("Application has no parent")?
+            .join(if cfg!(windows) {
+                "pbsgui-engine.exe"
+            } else {
+                "pbsgui-engine"
+            });
+        let reply =
+            pbsgui_ipc::provision_helper::invoke(&executable, DEFAULT_SOCKET, &token, &request)
+                .await
+                .map_err(|e| e.to_string())?;
+        if let Reply::Error { message } = &reply {
+            return Err(message.clone());
+        }
+        return serde_json::to_value(reply).map_err(|e| e.to_string());
+    }
+    let replies = request_raw(authorize_request(request)?).await?;
+    serde_json::to_value(replies.last().ok_or("Engine returned no reply")?)
+        .map_err(|e| e.to_string())
+}
 
 /// Check the engine/service is reachable (used by the Test button).
 #[tauri::command]
@@ -74,9 +177,13 @@ async fn delete_job(id: String) -> Result<(), String> {
 async fn run_job(id: String, on_event: Channel<Reply>) -> Result<(), String> {
     ensure_engine().await?;
     let name = pbsgui_ipc::socket_name(DEFAULT_SOCKET).map_err(|e| e.to_string())?;
-    pbsgui_ipc::send_request(name, &Request::RunJob { id }, move |reply| {
-        let _ = on_event.send(reply);
-    })
+    pbsgui_ipc::send_request(
+        name,
+        &authorize_request(Request::RunJob { id })?,
+        move |reply| {
+            let _ = on_event.send(reply);
+        },
+    )
     .await
     .map_err(|e| e.to_string())
 }
@@ -164,7 +271,7 @@ async fn restore(
         destination,
         dest_credentials,
     };
-    pbsgui_ipc::send_request(name, &request, move |reply| {
+    pbsgui_ipc::send_request(name, &authorize_request(request)?, move |reply| {
         let _ = on_event.send(reply);
     })
     .await
@@ -228,6 +335,55 @@ async fn list_relay_agents() -> Result<Vec<RelayAgentInfo>, String> {
 }
 
 /// Create or update a SQL connection; `secret` is stored only when present.
+#[tauri::command]
+async fn preview_pbs_certificate(
+    host: String,
+    port: u16,
+) -> Result<pbsgui_ipc::CertificatePreview, String> {
+    let replies = request_all(Request::PreviewPbsCertificate { host, port }).await?;
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies
+        .into_iter()
+        .find_map(|reply| match reply {
+            Reply::PbsCertificatePreview { certificate } => Some(certificate),
+            _ => None,
+        })
+        .ok_or_else(|| "Engine returned no PBS certificate".into())
+}
+
+#[tauri::command]
+async fn browse_pbs(
+    connection: pbsgui_ipc::PbsSetup,
+    fingerprint: String,
+    secret: Option<String>,
+    server_id: Option<String>,
+    datastore: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let replies = request_all(Request::BrowsePbs {
+        connection,
+        fingerprint,
+        secret,
+        server_id,
+        datastore,
+    })
+    .await?;
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies.into_iter().find_map(|reply|match reply {Reply::PbsBrowse {datastores,namespaces,selected_datastore,warnings}=>Some(serde_json::json!({"datastores":datastores,"namespaces":namespaces,"selected_datastore":selected_datastore,"warnings":warnings})),_=>None}).ok_or_else(||"Engine returned no PBS destinations".into())
+}
+
+#[tauri::command]
+async fn parse_pbs_repository(repository: String) -> Result<serde_json::Value, String> {
+    let replies = request_all(Request::ParsePbsRepository { repository }).await?;
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies.into_iter().find_map(|reply|match reply {Reply::PbsRepositoryParts {connection,datastore,namespace}=>Some(serde_json::json!({"connection":connection,"datastore":datastore,"namespace":namespace})),_=>None}).ok_or_else(||"Engine returned no PBS repository parts".into())
+}
+
 #[tauri::command]
 async fn save_sql_connection(
     connection: SqlConnection,
@@ -430,12 +586,31 @@ async fn save_metrics(settings: MetricsSettings) -> Result<MetricsSettings, Stri
 
 /// Connect to one instance and report its version, topology, and databases.
 #[tauri::command]
+async fn preview_sql_certificate(
+    server: String,
+    port: Option<u16>,
+) -> Result<pbsgui_ipc::SqlCertificatePreview, String> {
+    let replies = request_all(Request::PreviewSqlCertificate { server, port }).await?;
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies
+        .into_iter()
+        .find_map(|reply| match reply {
+            Reply::SqlCertificatePreview { certificate } => Some(certificate),
+            _ => None,
+        })
+        .ok_or_else(|| "Engine returned no SQL certificate".into())
+}
+
+#[tauri::command]
 async fn probe_sql(
     server: String,
     port: Option<u16>,
     auth: SqlAuth,
     password: Option<String>,
     connection_id: Option<String>,
+    trust_server_certificate: Option<pbsgui_ipc::SqlCertificateTrust>,
 ) -> Result<SqlProbe, String> {
     let replies = request_all(Request::ProbeSql {
         server,
@@ -443,6 +618,7 @@ async fn probe_sql(
         auth,
         password,
         connection_id,
+        trust_server_certificate,
     })
     .await?;
     if let Some(err) = first_error(&replies) {
@@ -501,18 +677,20 @@ async fn restore_sql(
     target_database: String,
     point: SqlRestorePoint,
     target_connection_id: Option<String>,
+    restore_credentials: Option<pbsgui_ipc::SqlTemporaryCredentials>,
     on_event: Channel<Reply>,
 ) -> Result<(), String> {
     ensure_engine().await?;
     let name = pbsgui_ipc::socket_name(DEFAULT_SOCKET).map_err(|e| e.to_string())?;
     let request = Request::RestoreSql {
+        restore_credentials,
         job_id,
         database,
         target_database,
         point,
         target_connection_id,
     };
-    pbsgui_ipc::send_request(name, &request, move |reply| {
+    pbsgui_ipc::send_request(name, &authorize_request(request)?, move |reply| {
         let _ = on_event.send(reply);
     })
     .await
@@ -540,7 +718,7 @@ async fn restore_sql_to_file(
         destination,
         dest_credentials,
     };
-    pbsgui_ipc::send_request(name, &request, move |reply| {
+    pbsgui_ipc::send_request(name, &authorize_request(request)?, move |reply| {
         let _ = on_event.send(reply);
     })
     .await
@@ -555,6 +733,7 @@ async fn check_sql(
     auth: SqlAuth,
     password: Option<String>,
     connection_id: Option<String>,
+    trust_server_certificate: Option<pbsgui_ipc::SqlCertificateTrust>,
 ) -> Result<Vec<SqlCheck>, String> {
     let replies = request_all(Request::CheckSql {
         server,
@@ -562,6 +741,7 @@ async fn check_sql(
         auth,
         password,
         connection_id,
+        trust_server_certificate,
     })
     .await?;
     if let Some(err) = first_error(&replies) {
@@ -621,9 +801,11 @@ async fn request_all(request: Request) -> Result<Vec<Reply>, String> {
     ensure_engine().await?;
     let name = pbsgui_ipc::socket_name(DEFAULT_SOCKET).map_err(|e| e.to_string())?;
     let mut replies = Vec::new();
-    pbsgui_ipc::send_request(name, &request, |reply| replies.push(reply))
-        .await
-        .map_err(|e| e.to_string())?;
+    pbsgui_ipc::send_request(name, &authorize_request(request)?, |reply| {
+        replies.push(reply)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(replies)
 }
 
@@ -734,6 +916,8 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 pub fn run() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
+        app_auth,
+        app_request,
         engine_ping,
         engine_status,
         build_info,
@@ -747,6 +931,7 @@ pub fn run() {
         list_files,
         restore,
         discover_sql,
+        preview_sql_certificate,
         probe_sql,
         check_sql,
         list_sql_snapshots,
@@ -758,6 +943,9 @@ pub fn run() {
         delete_sql_connection,
         list_relay_agents,
         list_pbs_servers,
+        preview_pbs_certificate,
+        browse_pbs,
+        parse_pbs_repository,
         save_pbs_server,
         delete_pbs_server,
         test_pbs_server,

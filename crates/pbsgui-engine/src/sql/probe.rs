@@ -48,8 +48,9 @@ pub async fn probe(
     port: Option<u16>,
     auth: &SqlAuth,
     password: Option<&str>,
+    trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
 ) -> anyhow::Result<SqlProbe> {
-    let mut client = connect(server, port, auth, password).await?;
+    let mut client = connect(server, port, auth, password, trust).await?;
     let identity = identity(&mut client).await?;
     let databases = databases(&mut client).await?;
     let topology = topology(&mut client, &identity, &databases).await;
@@ -91,11 +92,18 @@ async fn identity(client: &mut SqlClient) -> anyhow::Result<Identity> {
 }
 
 async fn databases(client: &mut SqlClient) -> anyhow::Result<Vec<SqlDatabase>> {
-    let rows = client
-        .simple_query(DATABASES_SQL)
-        .await?
-        .into_first_result()
-        .await?;
+    let first = async {
+        client
+            .simple_query(DATABASES_SQL)
+            .await?
+            .into_first_result()
+            .await
+    }
+    .await;
+    let rows = match first {
+        Ok(rows) => rows,
+        Err(_) => client.simple_query("SELECT d.name,d.recovery_model_desc,d.state_desc,d.log_reuse_wait_desc,CASE WHEN d.replica_id IS NULL THEN 0 ELSE 1 END,CAST(NULL AS int),CASE WHEN d.database_id<=4 THEN 1 ELSE 0 END FROM sys.databases d WHERE d.database_id<>2 AND HAS_PERMS_BY_NAME(d.name,'DATABASE','BACKUP DATABASE')=1 ORDER BY d.name").await?.into_first_result().await?,
+    };
     Ok(rows
         .into_iter()
         .map(|row| {
@@ -157,6 +165,7 @@ pub(crate) async fn connect(
     port: Option<u16>,
     auth: &SqlAuth,
     password: Option<&str>,
+    trust: Option<&pbsgui_ipc::SqlCertificateTrust>,
 ) -> anyhow::Result<SqlClient> {
     let host = server.split('\\').next().unwrap_or(server).to_string();
     let port = port.unwrap_or(1433);
@@ -165,8 +174,10 @@ pub(crate) async fn connect(
     config.host(&host);
     config.port(port);
     config.authentication(auth_method(auth, password)?);
-    // SQL Server's login-handshake certificate is typically self-signed.
-    config.trust_cert();
+    // Require encryption and authenticate the SQL host. Install the server's
+    // issuing CA in the engine service identity's trust store for private PKI.
+    config.encryption(tiberius::EncryptionLevel::Required);
+    super::certificate::configure(&mut config, trust)?;
 
     let tcp = TcpStream::connect((host.as_str(), port))
         .await
@@ -174,7 +185,7 @@ pub(crate) async fn connect(
     tcp.set_nodelay(true)?;
     Client::connect(config, tcp.compat_write())
         .await
-        .context("SQL Server login failed")
+        .context("SQL Server login failed; use a valid server certificate or preview and explicitly accept its certificate in the SQL connection")
 }
 
 /// What [`crate::sql::plan::decide`] needs to know about `database` here: its
@@ -185,6 +196,7 @@ pub(crate) async fn connect(
 /// readability), so a non-readable secondary is still a secondary. This is how
 /// pbsgui coordinates replicas WITHOUT any pbsgui-to-pbsgui connection: every
 /// replica runs the same job and SQL Server answers consistently cluster-wide.
+#[cfg(test)]
 pub(crate) async fn db_state(
     client: &mut SqlClient,
     database: &str,
@@ -242,6 +254,7 @@ pub(crate) async fn db_state(
 /// Whether `database` is in a Basic availability group. The column only exists
 /// from SQL Server 2016 (where Basic groups were introduced), so a failed query
 /// means no.
+#[cfg(test)]
 async fn is_basic_ag(client: &mut SqlClient, database: &str) -> bool {
     let db = database.replace('\'', "''");
     let query = format!(
@@ -340,9 +353,15 @@ mod tests {
         let auth = SqlAuth::SqlLogin {
             username: "sa".into(),
         };
-        let mut c = super::connect(host, Some(port.parse().unwrap()), &auth, Some(&password))
-            .await
-            .unwrap();
+        let mut c = super::connect(
+            host,
+            Some(port.parse().unwrap()),
+            &auth,
+            Some(&password),
+            None,
+        )
+        .await
+        .unwrap();
         for sql in [
             "IF DB_ID('pbsgui_chain') IS NOT NULL DROP DATABASE pbsgui_chain",
             "CREATE DATABASE pbsgui_chain",

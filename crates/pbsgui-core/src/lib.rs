@@ -12,9 +12,13 @@
 
 use std::sync::OnceLock;
 
+pub mod accounts;
 pub mod config;
+pub mod console;
+pub mod recovery;
 pub mod secrets;
 pub mod signed;
+pub mod tls;
 
 /// The identity that separates one engine's on-disk state from another's.
 #[derive(Clone, Copy, Debug)]
