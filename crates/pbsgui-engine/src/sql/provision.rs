@@ -212,21 +212,26 @@ async fn preview_inner(
         .collect();
     let allowed = views.iter().all(|v| {
         v["can_provision"] == true
-            && v["login_exists"] == false
-            && (plan.windows_account.is_some() || v["mixed_mode"] == true)
-            && v["databases"].as_array().is_some_and(|dbs| {
-                dbs.iter().all(|d| {
-                    d["is_secondary"] == true || (d["writable"] == true && d["can_grant"] == true)
-                })
-            })
+            && (plan.repair_metadata
+                || (v["login_exists"] == false
+                    && (plan.windows_account.is_some() || v["mixed_mode"] == true)
+                    && v["databases"].as_array().is_some_and(|dbs| {
+                        dbs.iter().all(|d| {
+                            d["is_secondary"] == true
+                                || (d["writable"] == true && d["can_grant"] == true)
+                        })
+                    })))
     }) && missing.is_empty()
-        && databases_without_writable_primary.is_empty()
+        && (plan.repair_metadata || databases_without_writable_primary.is_empty())
         && !plan.databases.is_empty();
     Ok(
         json!({"available_databases":available,"staging_commands":super::native::setup_commands(plan.connection.staging.as_ref().unwrap()),"engine_host":std::env::var("COMPUTERNAME").unwrap_or_default(),"identity":views.first().and_then(|v|v.get("identity")),"targets":views,"discovered_replicas":discovered,"unreviewed_replicas":missing,"databases_without_writable_primary":databases_without_writable_primary,"can_apply":allowed,"preview_token":token,"login_name":plan.windows_account.as_deref().unwrap_or(&plan.login_name),"databases":plan.databases,"log_backups":plan.log_backups,"sql_preview":grant_preview(plan),"instructions":"Review all discovered replica ports and certificates, then preview again. CONTROL SERVER is required on each instance; selected-database CONTROL is required only on writable primaries. AG secondaries receive database users and grants through replication. Every selected database needs an approved writable primary. Existing logins are never overwritten/adopted. Windows-only instances require an existing dedicated Windows identity or manual setup; mixed mode is never changed."}),
     )
 }
 pub fn grant_preview(plan: &SqlProvisionPlan) -> String {
+    if plan.repair_metadata {
+        return "Repair immutable certificate-signed metadata helpers on all reviewed instances. Grant VIEW SERVER STATE and VIEW ANY DEFINITION only to the metadata certificate principal (plus VIEW SERVER PERFORMANCE STATE on SQL Server 2022+). No runtime login, user, password or saved connection is changed.".into();
+    }
     let login = plan.windows_account.as_deref().unwrap_or(&plan.login_name);
     let mut out=match &plan.windows_account{Some(_)=>format!("CREATE LOGIN {} FROM WINDOWS;\n",ident(login)),None=>format!("CREATE LOGIN {} WITH PASSWORD = N'<generated securely at apply>', SID = <same generated SID on all replicas>, CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;\n",ident(login))};
     out.push_str("-- Install immutable certificate-signed master metadata procedures; grant runtime EXECUTE only.\n-- The metadata certificate principal receives bounded metadata-read rights; the runtime login receives no server-state grants.\n");
@@ -241,7 +246,7 @@ pub fn grant_preview(plan: &SqlProvisionPlan) -> String {
 }
 async fn install_metadata(client: &mut SqlClient) -> anyhow::Result<()> {
     let password = generated_password();
-    let sql=format!("USE master; IF CERT_ID({cert}) IS NULL CREATE CERTIFICATE {ci} ENCRYPTION BY PASSWORD={pw} WITH SUBJECT=N'PBSGui bounded backup metadata'; IF SUSER_ID({login}) IS NULL CREATE LOGIN {li} FROM CERTIFICATE {ci}; IF NOT EXISTS(SELECT 1 FROM sys.server_principals WHERE name={login} AND type='C') THROW 51010,'Metadata principal name is already in use',1; GRANT VIEW SERVER STATE TO {li}; IF TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))>=16 EXEC(N'GRANT VIEW SERVER PERFORMANCE STATE TO {li}'); DECLARE @binary nvarchar(max)=CONVERT(nvarchar(max),CERTENCODED(CERT_ID({cert})),1); IF NOT EXISTS(SELECT 1 FROM msdb.sys.certificates WHERE name={cert}) EXEC(N'USE msdb; CREATE CERTIFICATE {ci} FROM BINARY = '+@binary); IF (SELECT thumbprint FROM master.sys.certificates WHERE name={cert})<>(SELECT thumbprint FROM msdb.sys.certificates WHERE name={cert}) THROW 51011,'Metadata certificate mismatch',1; EXEC(N'USE msdb; IF USER_ID({quoted_cert}) IS NULL CREATE USER {ci} FROM CERTIFICATE {ci}; GRANT SELECT ON dbo.backupset TO {ci}; GRANT SELECT ON dbo.backupmediafamily TO {ci}; GRANT SELECT ON dbo.backupfile TO {ci};');",cert=literal(CERT),ci=ident(CERT),pw=literal(&password),login=literal(CERT_LOGIN),li=ident(CERT_LOGIN),quoted_cert=literal(CERT).replace('\'',"''"));
+    let sql=format!("USE master; IF CERT_ID({cert}) IS NULL CREATE CERTIFICATE {ci} ENCRYPTION BY PASSWORD={pw} WITH SUBJECT=N'PBSGui bounded backup metadata'; IF SUSER_ID({login}) IS NULL CREATE LOGIN {li} FROM CERTIFICATE {ci}; IF NOT EXISTS(SELECT 1 FROM sys.server_principals WHERE name={login} AND type='C') THROW 51010,'Metadata principal name is already in use',1; GRANT VIEW SERVER STATE, VIEW ANY DEFINITION TO {li}; IF TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))>=16 EXEC(N'GRANT VIEW SERVER PERFORMANCE STATE TO {li}'); DECLARE @binary nvarchar(max)=CONVERT(nvarchar(max),CERTENCODED(CERT_ID({cert})),1); IF NOT EXISTS(SELECT 1 FROM msdb.sys.certificates WHERE name={cert}) EXEC(N'USE msdb; CREATE CERTIFICATE {ci} FROM BINARY = '+@binary); IF (SELECT thumbprint FROM master.sys.certificates WHERE name={cert})<>(SELECT thumbprint FROM msdb.sys.certificates WHERE name={cert}) THROW 51011,'Metadata certificate mismatch',1; EXEC(N'USE msdb; IF USER_ID({quoted_cert}) IS NULL CREATE USER {ci} FROM CERTIFICATE {ci}; GRANT SELECT ON dbo.backupset TO {ci}; GRANT SELECT ON dbo.backupmediafamily TO {ci}; GRANT SELECT ON dbo.backupfile TO {ci};');",cert=literal(CERT),ci=ident(CERT),pw=literal(&password),login=literal(CERT_LOGIN),li=ident(CERT_LOGIN),quoted_cert=literal(CERT).replace('\'',"''"));
     client.simple_query(sql).await?.into_results().await?;
     for (name, module) in [
         ("pbsgui_v12_state", STATE),
@@ -258,6 +263,34 @@ pub struct Applied {
     pub password: Option<String>,
     pub message: String,
 }
+pub async fn repair_metadata(
+    plan: &SqlProvisionPlan,
+    creds: &SqlTemporaryCredentials,
+    token: &str,
+    confirmed: bool,
+    invoker: bool,
+) -> anyhow::Result<pbsgui_ipc::Reply> {
+    ensure!(
+        plan.repair_metadata && confirmed,
+        "Preview and confirm metadata helper repair"
+    );
+    let view = preview(plan, creds, invoker).await?;
+    ensure!(
+        view["preview_token"].as_str() == Some(token) && view["can_apply"] == true,
+        "Provisioning state changed or repair is blocked; preview again"
+    );
+    for target in targets(plan) {
+        let operation = async {
+            let mut client = login(&target, creds, invoker).await?;
+            install_metadata(&mut client).await
+        }
+        .await;
+        operation
+            .map_err(|e| redact(e, creds.password.as_deref()))
+            .with_context(|| format!("Metadata helper repair stopped on {}", target.server))?;
+    }
+    Ok(pbsgui_ipc::Reply::Finished { success: true, message: "SQL metadata helpers repaired on all reviewed instances. Existing backup logins, users, passwords and connection settings were preserved. Retry backup readiness.".into() })
+}
 pub async fn apply(
     plan: &SqlProvisionPlan,
     creds: &SqlTemporaryCredentials,
@@ -265,6 +298,7 @@ pub async fn apply(
     confirmed: bool,
     invoker: bool,
 ) -> anyhow::Result<Applied> {
+    ensure!(!plan.repair_metadata, "Use the metadata repair operation");
     ensure!(!plan.windows_integrated,"Supply a dedicated Windows runtime account and its password. Service/computer-identity mapping requires the offline manual instructions, with a review of existing service-account privileges.");
     ensure!(
         confirmed,

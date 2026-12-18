@@ -160,6 +160,16 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             confirmed,
         } => {
             let result = async {
+                if plan.repair_metadata {
+                    return crate::sql::provision::repair_metadata(
+                        &plan,
+                        &provision,
+                        &preview_token,
+                        confirmed,
+                        false,
+                    )
+                    .await;
+                }
                 connstore::sql_connections().ensure_writable()?;
                 let applied = crate::sql::provision::apply(
                     &plan,
@@ -213,6 +223,8 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
                 .await;
         }
         Request::AuthStatus
+        | Request::GetTlsSettings
+        | Request::SaveTlsSettings { .. }
         | Request::AuthProvider
         | Request::AuthOpenIdStart { .. }
         | Request::AuthOpenIdFinish { .. }

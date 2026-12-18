@@ -1,4 +1,23 @@
-# PBSGui Cormier Core 0.4.0-cormier-core.17
+# PBSGui Cormier Core 0.4.0-cormier-core.18
+
+Adds Settings > Outbound TLS certificates > Ignore TLS certificate errors globally.
+The setting is persistent, Admin-only and disabled by default. When enabled,
+SQL, PBS, Proxmox and outbound relay connections retain encryption but skip
+certificate/fingerprint validation. SQL/PBS/Proxmox setup no longer requires
+individual certificate acceptance. Discovered SQL endpoints still require approval.
+Configuration backups include this setting.
+
+Fixes the metadata certificate principal's missing VIEW ANY DEFINITION permission
+for Always On catalog queries. Existing installations can select Repair metadata
+helpers in the credential wizard, preview using temporary administrator credentials,
+confirm and apply without replacing the backup login/password or saved connection.
+The runtime login receives no broad server metadata grants.
+
+Replica selection errors now distinguish reachable but ineligible endpoints from
+connection/metadata failures. They include roles, backup preference and individual
+endpoint errors, so an unavailable primary is not hidden by a responding secondary.
+
+Checks skipped and CI waiting bypassed at the user's explicit request.
 
 Fixes SQL provisioning error 15118 when creating the metadata signing
 certificate. Its generated private-key password previously contained only
@@ -56,6 +75,6 @@ confirmation. Editing the setup invalidates earlier approvals.
 Includes Core 13 Proxmox VE sign-in, access-group roles and single-use local admin
 recovery, Core 12 service-only packages and same-port HTTP-to-HTTPS redirects,
 and Core 11 firewall ownership protection. Installer names include the full
-0.4.0-cormier-core.17 version. Fork artifacts are unsigned. Automated fixtures
+0.4.0-cormier-core.18 version. Fork artifacts are unsigned. Automated fixtures
 cover provisioning UI, certificate approval, declined/failed previews and stale
 responses; live SQL/PBS provisioning and backup qualification remains separate.

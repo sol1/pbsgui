@@ -153,6 +153,7 @@ enum ServiceAction {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     pbs_client::install_tls_provider();
+    pbsgui_core::tls::install_policy();
     init_tracing();
     let command = Cli::parse().command;
     if !matches!(&command, Command::PortAccess(_)) {

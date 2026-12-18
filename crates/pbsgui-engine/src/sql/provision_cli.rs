@@ -54,6 +54,20 @@ pub async fn run(socket: &str) -> anyhow::Result<()> {
         },
     )
     .await?;
+    let policy = query(
+        socket,
+        Request::Authenticated {
+            token: input.session_token.clone(),
+            request: Box::new(Request::GetTlsSettings),
+        },
+    )
+    .await?;
+    if let Reply::TlsSettings {
+        ignore_certificate_errors,
+    } = policy
+    {
+        pbsgui_core::tls::use_engine_policy(ignore_certificate_errors);
+    }
     if let Request::SqlProvisionApply { ref plan, .. } = input.request {
         let state = query(
             socket,
@@ -85,25 +99,37 @@ pub async fn run(socket: &str) -> anyhow::Result<()> {
             preview_token,
             confirmed,
         } => {
-            match super::provision::apply(&plan, &provision, &preview_token, confirmed, true).await
-            {
-                Ok(applied) => {
-                    let connection = applied.connection.clone();
-                    let message = applied.message;
-                    let saved = query(
-                        socket,
-                        Request::Authenticated {
-                            token: input.session_token,
-                            request: Box::new(Request::SaveSqlConnection {
-                                connection: applied.connection,
-                                secret: applied.password,
-                            }),
-                        },
-                    )
-                    .await;
-                    match saved{Ok(Reply::Saved{..})=>Ok(Reply::SqlProvisioned{connection,message}),Ok(_)=>Err(anyhow::anyhow!("SQL users/login were created, but connection saving was not confirmed. Review the partial result; do not reset existing passwords.")),Err(e)=>Err(e.context("SQL users/login were created but runtime credentials could not be saved. Review newly created unused users/login before retrying; never reset/adopt existing accounts automatically"))}
+            if plan.repair_metadata {
+                super::provision::repair_metadata(
+                    &plan,
+                    &provision,
+                    &preview_token,
+                    confirmed,
+                    true,
+                )
+                .await
+            } else {
+                match super::provision::apply(&plan, &provision, &preview_token, confirmed, true)
+                    .await
+                {
+                    Ok(applied) => {
+                        let connection = applied.connection.clone();
+                        let message = applied.message;
+                        let saved = query(
+                            socket,
+                            Request::Authenticated {
+                                token: input.session_token,
+                                request: Box::new(Request::SaveSqlConnection {
+                                    connection: applied.connection,
+                                    secret: applied.password,
+                                }),
+                            },
+                        )
+                        .await;
+                        match saved{Ok(Reply::Saved{..})=>Ok(Reply::SqlProvisioned{connection,message}),Ok(_)=>Err(anyhow::anyhow!("SQL users/login were created, but connection saving was not confirmed. Review the partial result; do not reset existing passwords.")),Err(e)=>Err(e.context("SQL users/login were created but runtime credentials could not be saved. Review newly created unused users/login before retrying; never reset/adopt existing accounts automatically"))}
+                    }
+                    Err(e) => Err(e),
                 }
-                Err(e) => Err(e),
             }
         }
         _ => Err(anyhow::anyhow!(

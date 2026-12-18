@@ -19,6 +19,7 @@
     "get_proxmox_auth", "preview_proxmox_certificate", "trust_proxmox_certificate", "join_proxmox", "set_proxmox_role",
     "sql_provision_preview", "sql_provision_apply", "check_sql_backup", "list_sql_pending",
     "backup_configuration", "inspect_configuration_backup", "restore_configuration", "save_configuration_job",
+    "get_tls_settings", "save_tls_settings",
   ]);
   let loginPending;
   let firstLogin;
@@ -145,6 +146,7 @@
       case "auth_user": return reply.user;
       case "proxmox_auth": return reply.view;
       case "configuration_backup": return reply.view;
+      case "tls_settings": return reply;
       case "sql_provision_preview": return reply.view;
       case "sql_provisioned": return reply;
       case "sql_pending": return reply.operations;

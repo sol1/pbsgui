@@ -338,7 +338,15 @@ async fn route(
     let needs_full = matches!(run, crate::backup::SqlRun::Full) || !full;
     let states: Vec<_> = candidates.iter().map(|(_, _, s)| s.clone()).collect();
     let index = choose_candidate(&states, plan, needs_full);
-    let index=index.context("No eligible approved replica is reachable. Use the original connection's credential wizard to discover/review primary and secondary endpoints and certificates; no separate saved connection is required")?;
+    let index = index.with_context(|| {
+        let requirement = if plan == PlanKind::PointInTime && needs_full {
+            "a point-in-time base full requires an approved PRIMARY or standalone database"
+        } else {
+            "SQL Server must identify an approved endpoint as its preferred backup replica"
+        };
+        let reachable = candidates.iter().map(|(target, _, state)| format!("{}: role={:?}, preferred={}", target.server, state.role, state.preferred)).collect::<Vec<_>>().join("; ");
+        format!("No approved replica meets this backup's requirements: {requirement}. Reachable endpoints: {reachable}. Endpoint errors: {}. Review the primary/secondary endpoints and Follow primary setting in the original SQL connection. If Always On metadata is unavailable, preview and apply Repair metadata helpers using temporary administrator credentials; no new backup login is needed", if errors.is_empty() { "none".into() } else { errors.join("; ") })
+    })?;
     let (target, client, state) = candidates.swap_remove(index);
     let kind = if plan == PlanKind::PointInTime && !needs_full {
         SqlBackupType::Log
