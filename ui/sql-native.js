@@ -25,6 +25,7 @@
       <button id="sqln-pending" type="button">Show pending uploads</button>
       <details><summary>Create required credentials</summary>
         <p>Create a new database-scoped backup account. Existing accounts are never overwritten or adopted. Provisioning credentials are temporary.</p>
+        <label><input id="sqln-repair" type="checkbox"> Repair metadata helpers for existing backup accounts (preserve logins and passwords)</label>
         <label>New backup login<input id="sqln-login" value="pbsBackupUser"></label>
         <label>Runtime account type<select id="sqln-runtime"><option value="sql_login">Generate a SQL login and password (mixed mode)</option><option value="windows_account">Map an existing dedicated Windows account</option></select></label>
         <label id="sqln-runtime-label" class="hidden">Existing Windows account<input id="sqln-windows" placeholder="DOMAIN\\pbsBackupUser">Runtime password<input id="sqln-runtime-pass" type="password" autocomplete="off"></label>
@@ -34,7 +35,7 @@
         <div id="sqln-dbchoices"></div>
         <button id="sqln-preview" type="button">Preview credential creation and grants</button>
         <p>Discovered replicas prompt you to add the endpoint and trust its displayed certificate. Accepting reruns the preview automatically.</p>
-        <label><input id="sqln-confirm" type="checkbox"> I reviewed the SQL grants, replica endpoints and staging permissions. Create this new account.</label>
+        <label><input id="sqln-confirm" type="checkbox"> I reviewed the SQL grants, replica endpoints and staging permissions. Apply these changes.</label>
         <button id="sqln-apply" type="button" disabled>Create required credentials</button>
         <p id="sqln-status" role="status" aria-live="polite"></p>
         <button id="sqln-clear" type="button">Clear temporary credentials</button>
@@ -51,22 +52,24 @@
   function invalidate() { revision++; preview = null; $("sqln-confirm").checked = false; $("sqln-confirm").disabled = true; $("sqln-apply").disabled = true; $("sqln-status").textContent = "Preview credential creation and grants before confirming this account."; }
   function previewStatus(view, discover) {
     const reasons = [];
+    const repair = $("sqln-repair").checked;
     if (discover) reasons.push("Choose the backup databases, then click Preview credential creation and grants.");
     else if (!view.databases?.length) reasons.push("Select at least one backup database, then preview again.");
     for (const target of view.targets || []) {
       const server = target.server;
-      if (target.login_exists) reasons.push(`${server}: login ${view.login_name || "with this name"} already exists. Choose a new, unused backup login name; existing accounts are never overwritten.`);
+      if (!repair && target.login_exists) reasons.push(`${server}: login ${view.login_name || "with this name"} already exists. Choose a new, unused backup login name; existing accounts are never overwritten.`);
       if (!target.can_provision) reasons.push(`${server}: the temporary provisioning identity lacks CONTROL SERVER. Use a temporary administrator with the required provisioning permissions.`);
-      if (!target.mixed_mode && $("sqln-runtime").value === "sql_login") reasons.push(`${server}: SQL logins are unavailable in Windows-only mode. Select an existing dedicated Windows account.`);
+      if (!repair && !target.mixed_mode && $("sqln-runtime").value === "sql_login") reasons.push(`${server}: SQL logins are unavailable in Windows-only mode. Select an existing dedicated Windows account.`);
       for (const db of target.databases || []) {
+        if (repair) continue;
         if (db.is_secondary === true) continue;
         if (db.writable === false) reasons.push(`${server}: ${db.database} is unavailable or read-only. Database grants require its writable primary.`);
         else if (!db.can_grant) reasons.push(`${server}: the temporary provisioning identity lacks CONTROL on ${db.database}. Use an administrator with permission on that database.`);
       }
     }
-    if (view.databases_without_writable_primary?.length) reasons.push(`No approved writable primary was found for ${view.databases_without_writable_primary.join(", ")}. Add and review the current primary endpoint, then preview again.`);
+    if (!repair && view.databases_without_writable_primary?.length) reasons.push(`No approved writable primary was found for ${view.databases_without_writable_primary.join(", ")}. Add and review the current primary endpoint, then preview again.`);
     if (view.unreviewed_replicas?.length) reasons.push(`Discovered replicas (${view.unreviewed_replicas.map(r => r.server).join(", ")}) still need approval. Preview again to add and trust them when prompted.`);
-    if (view.can_apply === true && !discover) return "Preview passed. Tick the review confirmation above to enable Create required credentials.";
+    if (view.can_apply === true && !discover) return repair ? "Preview passed. Confirm the reviewed metadata repair; existing backup accounts and passwords will be preserved." : "Preview passed. Tick the review confirmation above to enable Create required credentials.";
     return `Creation is blocked. ${reasons.join(" ") || "The preview did not approve creation. Review the preview details below and preview again after resolving the reported requirements."}`;
   }
   function temporary() {
@@ -89,7 +92,7 @@
     const connection = gatherSqlConnForm(true).connection;
     if (!connection.staging) throw new Error("Enable native staging and enter both paths first.");
     const windows = $("sqln-runtime").value === "windows_account";
-    return {connection,login_name:$("sqln-login").value.trim() || "pbsBackupUser",databases:discover?[]:connection.staging.databases,
+    return {connection,repair_metadata:$("sqln-repair").checked,login_name:$("sqln-login").value.trim() || "pbsBackupUser",databases:discover?[]:connection.staging.databases,
       log_backups:connection.staging.log_backups,windows_account:windows?$("sqln-windows").value.trim():null,
       windows_password:windows?$("sqln-runtime-pass").value:null,windows_integrated:false};
   }
@@ -128,6 +131,12 @@
       const server=found.server,port=found.port??1433,key=`${server.toLowerCase()}:${port}`;
       if(prompted.has(key)||replicas.some(r=>r.server.toLowerCase()===server.toLowerCase()))continue;
       prompted.add(key);
+      if(window.pbsgui.ignoreCertificateErrors) {
+        if(window.confirm(`Discovered SQL replica ${server}:${port}. Add this endpoint to the connection? Global certificate verification is disabled.`)) {
+          replicas.push({...found,port,trust_server_certificate:null});invalidate();renderReplicas();return review(discover,prompted);
+        }
+        continue;
+      }
       let certificate;
       $("sqln-status").textContent=`Reading the certificate for discovered replica ${server}:${port}…`;
       try { certificate=await invoke("preview_sql_certificate",{server,port}); }
@@ -158,9 +167,10 @@
   $("sqln-add-replica").onclick=()=>{replicas.push({server:"",port:1433,trust_server_certificate:null});invalidate();renderReplicas();};
   $("sqln-load").onclick=()=>work(()=>review(true));
   $("sqln-preview").onclick=()=>work(()=>review(false));
+  $("sqln-repair").onchange=()=>{invalidate();$("sqln-apply").textContent=$("sqln-repair").checked?"Repair metadata helpers":"Create required credentials";};
   $("sqln-confirm").onchange=()=>{
     $("sqln-apply").disabled=!$("sqln-confirm").checked||!preview;
-    if(preview)$("sqln-status").textContent=$("sqln-confirm").checked?"Ready to create the reviewed account. Click Create required credentials.":"Preview passed. Tick the review confirmation above to enable Create required credentials.";
+    if(preview)$("sqln-status").textContent=$("sqln-repair").checked?"Ready to repair the reviewed metadata helpers. Existing backup accounts and passwords will be preserved.":$("sqln-confirm").checked?"Ready to create the reviewed account. Click Create required credentials.":"Preview passed. Tick the review confirmation above to enable Create required credentials.";
   };
   function clear(){invalidate();for(const id of ["sqln-admin-pass","sqln-runtime-pass"])$(id).value="";}
   $("sqln-clear").onclick=()=>{clear();output("Temporary credentials cleared.");};
@@ -169,7 +179,7 @@
     $("sqln-apply").disabled=true;
     try{
       const result=await invoke("sql_provision_apply",{plan:preview.plan,provision:temporary(),previewToken:preview.token,confirmed:true});
-      clear();openSqlConnForm(result.connection);await loadSqlConnections();output(result.message);
+      clear();if(result.connection){openSqlConnForm(result.connection);await loadSqlConnections();}output(typeof result==="string"?result:result.message);
     }finally{clear();}
   });
   $("sqln-readiness").onclick=()=>work(async()=>{if(!savedId)throw new Error("Save this connection first.");output(await invoke("check_sql_backup",{connectionId:savedId,databases:lines("sqln-databases")}));});

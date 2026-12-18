@@ -18,6 +18,9 @@ pub fn fingerprint(der: &[u8]) -> String {
 }
 
 pub fn validate(trust: Option<&SqlCertificateTrust>) -> anyhow::Result<()> {
+    if pbsgui_core::tls::ignored() {
+        return Ok(());
+    }
     if let Some(trust) = trust {
         anyhow::ensure!(
             trust.sha256.len() == 64 && trust.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -31,6 +34,10 @@ pub fn configure(
     config: &mut tiberius::Config,
     trust: Option<&SqlCertificateTrust>,
 ) -> anyhow::Result<()> {
+    if pbsgui_core::tls::ignored() {
+        config.trust_cert();
+        return Ok(());
+    }
     validate(trust)?;
     if let Some(trust) = trust {
         let expected = trust.sha256.clone();

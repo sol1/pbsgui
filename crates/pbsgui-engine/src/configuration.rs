@@ -25,6 +25,7 @@ pub fn writes_configuration(request: &pbsgui_ipc::Request) -> bool {
             | ClearEncryptionKey { .. }
             | SaveNotifications { .. }
             | SaveMetrics { .. }
+            | SaveTlsSettings { .. }
             | SqlProvisionApply { .. }
             | JoinProxmox { .. }
             | TrustProxmoxCertificate { .. }

@@ -75,7 +75,8 @@ pub fn endpoint(value: &str) -> anyhow::Result<url::Url> {
 }
 fn client(p: &Policy) -> anyhow::Result<reqwest::Client> {
     ensure!(
-        p.sha256.len() == 64 && p.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+        pbsgui_core::tls::ignored()
+            || (p.sha256.len() == 64 && p.sha256.bytes().all(|b| b.is_ascii_hexdigit())),
         "Preview and accept the Proxmox certificate first"
     );
     let tls = pbs_client::session::pinned_tls_config(&p.sha256)?;
@@ -496,12 +497,15 @@ async fn accepted_policy(mut p: Policy, origin: &str, sha256: &str) -> anyhow::R
         endpoint(origin)?.origin() == endpoint(&p.endpoint)?.origin(),
         "Certificate updates must use the saved Proxmox endpoint; use Connect to change providers"
     );
-    p.sha256 = sha256.into();
+    if !pbsgui_core::tls::ignored() || !sha256.is_empty() {
+        p.sha256 = sha256.into();
+    }
     client(&p)?;
     ensure!(
-        preview(origin).await?["sha256"]
-            .as_str()
-            .is_some_and(|observed| observed.eq_ignore_ascii_case(sha256)),
+        pbsgui_core::tls::ignored()
+            || preview(origin).await?["sha256"]
+                .as_str()
+                .is_some_and(|observed| observed.eq_ignore_ascii_case(sha256)),
         "The Proxmox certificate changed since preview; preview and accept it again"
     );
     p.revision = pbsgui_core::accounts::random_secret();

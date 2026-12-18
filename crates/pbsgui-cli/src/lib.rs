@@ -900,6 +900,7 @@ pub fn destructive(request: &Request) -> bool {
             | Request::RestoreSqlToFile { .. }
             | Request::RestoreConfiguration { .. }
             | Request::TrustProxmoxCertificate { .. }
+            | Request::SaveTlsSettings { .. }
             | Request::ClearEncryptionKey { .. }
             | Request::ImportEncryptionKey { .. }
     )
@@ -966,6 +967,7 @@ pub(crate) async fn execute(client: &Client, request: Request, yes: bool) -> any
             ),
             Request::RestoreConfiguration{..}=>"Stage replacement of application configuration and credentials for the next engine restart?".into(),
             Request::TrustProxmoxCertificate{endpoint,..}=>format!("Replace the saved certificate pin for {}?",client::safe(endpoint)),
+            Request::SaveTlsSettings { ignore_certificate_errors } => format!("Set global Ignore TLS certificate errors to {ignore_certificate_errors}?"),
             _ => unreachable!("destructive requests handled above"),
         };
         if !interactive::confirm(&message)? {

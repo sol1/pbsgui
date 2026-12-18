@@ -875,6 +875,7 @@ pub(crate) async fn sql_credentials(client: &Client, id: Option<String>) -> anyh
     let stage = connection.staging.as_ref().unwrap();
     let mut plan = SqlProvisionPlan {
         connection: connection.clone(),
+        repair_metadata: false,
         login_name,
         windows_account,
         windows_password,

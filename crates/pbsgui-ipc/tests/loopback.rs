@@ -8,6 +8,8 @@ use pbsgui_ipc::{Job, JobDestination, JobSource, Reply, Request, Schedule};
 async fn demo_handler(request: Request, mut responder: Responder) {
     match request {
         Request::AuthStatus
+        | Request::GetTlsSettings
+        | Request::SaveTlsSettings { .. }
         | Request::AuthProvider
         | Request::AuthOpenIdStart { .. }
         | Request::AuthOpenIdFinish { .. }

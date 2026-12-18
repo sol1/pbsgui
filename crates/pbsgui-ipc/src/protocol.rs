@@ -458,6 +458,8 @@ pub struct SqlTemporaryCredentials {
 #[serde(deny_unknown_fields)]
 pub struct SqlProvisionPlan {
     pub connection: SqlConnection,
+    #[serde(default)]
+    pub repair_metadata: bool,
     pub login_name: String,
     #[serde(default)]
     pub windows_account: Option<String>,
@@ -985,6 +987,10 @@ pub enum Request {
 
     /// Get the Prometheus metrics exporter settings.
     GetMetrics,
+    GetTlsSettings,
+    SaveTlsSettings {
+        ignore_certificate_errors: bool,
+    },
     /// Save the metrics settings and (re)start or stop the exporter accordingly.
     SaveMetrics {
         settings: MetricsSettings,
@@ -1123,6 +1129,9 @@ pub enum Reply {
     Metrics {
         settings: MetricsSettings,
     },
+    TlsSettings {
+        ignore_certificate_errors: bool,
+    },
     /// Reply to [`Request::ListRelayAgents`].
     RelayAgents {
         agents: Vec<RelayAgentInfo>,
@@ -1164,6 +1173,7 @@ impl Reply {
         matches!(
             self,
             Reply::SqlProvisionPreview { .. }
+                | Reply::TlsSettings { .. }
                 | Reply::SqlProvisioned { .. }
                 | Reply::SqlPending { .. }
                 | Reply::AuthStatus { .. }

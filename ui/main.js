@@ -1765,7 +1765,7 @@ function sqlCertificateTarget() {
 }
 
 function renderSqlCertificate() {
-  const checked = el("sqlc-trust").checked;
+  const checked = el("sqlc-trust").checked && !window.pbsgui.ignoreCertificateErrors;
   let target;
   try { target = sqlCertificateTarget(); } catch { target = null; }
   const accepted = checked && target && sqlCertAccepted?.target === target.key;
@@ -1773,7 +1773,7 @@ function renderSqlCertificate() {
   el("sqlc-cert-preview").disabled = sqlCertLoading;
   el("sqlc-cert-accept").disabled = !checked || sqlCertLoading || !sqlCertPreview || sqlCertPreview.target !== target?.key || !!accepted;
   el("sqlc-save").disabled = el("sqlc-test").disabled = checked && (!accepted || sqlCertLoading);
-  el("sqlc-cert-status").textContent = accepted ? `Accepted certificate SHA-256: ${sqlCertAccepted.sha256}` : sqlCertLoading ? "Reading the server certificate without logging in…" : "Preview the certificate, then select Accept this certificate before testing or saving.";
+  el("sqlc-cert-status").textContent = window.pbsgui.ignoreCertificateErrors ? "Certificate verification is disabled globally in Settings." : accepted ? `Accepted certificate SHA-256: ${sqlCertAccepted.sha256}` : sqlCertLoading ? "Reading the server certificate without logging in…" : "Preview the certificate, then select Accept this certificate before testing or saving.";
 }
 
 function resetSqlCertificate() {
@@ -1908,8 +1908,8 @@ function gatherSqlConnForm(provisioning = false) {
     trust_server_certificate: null,
   };
   if (el("sqlc-trust").checked) {
-    if (sqlCertLoading || sqlCertAccepted?.target !== sqlCertificateTarget().key) throw "Preview and explicitly accept the SQL server certificate before testing or saving.";
-    connection.trust_server_certificate = { sha256: sqlCertAccepted.sha256 };
+    if (!window.pbsgui.ignoreCertificateErrors && (sqlCertLoading || sqlCertAccepted?.target !== sqlCertificateTarget().key)) throw "Preview and explicitly accept the SQL server certificate before testing or saving.";
+    if (!sqlCertLoading && sqlCertAccepted?.target === sqlCertificateTarget().key) connection.trust_server_certificate = { sha256: sqlCertAccepted.sha256 };
   }
   return { connection, secret };
 }
@@ -2157,17 +2157,17 @@ function updatePbsControls() {
   try { target = readPbsTarget(); } catch { /* incomplete form */ }
   try { setup = readPbsSetup(); } catch { /* incomplete form */ }
   try { destination = pbsDestination(); } catch { /* incomplete form */ }
-  const accepted = !!target && pbsAccepted?.target === target.key;
+  const accepted = window.pbsgui.ignoreCertificateErrors || (!!target && pbsAccepted?.target === target.key);
   const credential = !!el("pbs-secret").value || !!(editingPbs && setup && pbsStoredIdentity === pbsIdentityKey(setup));
   el("pbs-cert-preview").disabled = pbsBusy || !target;
   el("pbs-cert-accept").disabled = pbsBusy || !pbsCertificate || pbsCertificate.target !== target?.key || accepted;
   el("pbs-load-destinations").disabled = pbsBusy || !setup || !accepted || !credential;
   el("pbs-save").disabled = el("pbs-test").disabled = pbsBusy || (!advanced && (!setup || !destination || !accepted || !credential));
-  el("pbs-cert-status").textContent = accepted ? `Accepted SHA-256: ${pbsAccepted.sha256}` : "Preview and accept the server certificate before sending the token.";
+  el("pbs-cert-status").textContent = window.pbsgui.ignoreCertificateErrors ? "Certificate verification is disabled globally in Settings." : accepted ? `Accepted SHA-256: ${pbsAccepted.sha256}` : "Preview and accept the server certificate before sending the token.";
   el("pbs-destination-summary").textContent = setup && destination ? `${setup.host}:${setup.port} → ${destination.datastore} / ${destination.namespace || "root namespace"}` : "";
   if (!advanced && setup && destination) {
     el("pbs-repository").value = pbsRepository(setup, destination);
-    el("pbs-fingerprint").value = accepted ? pbsAccepted.sha256 : "";
+    el("pbs-fingerprint").value = accepted ? pbsAccepted?.sha256 || "" : "";
   }
 }
 
@@ -2210,7 +2210,7 @@ async function loadPbsDestinations() {
   let connection, target;
   try {
     connection = readPbsSetup(); target = readPbsTarget();
-    if (pbsAccepted?.target !== target.key) throw new Error("Preview and accept this server's certificate first.");
+    if (!window.pbsgui.ignoreCertificateErrors && pbsAccepted?.target !== target.key) throw new Error("Preview and accept this server's certificate first.");
   } catch (error) { el("pbs-destination-status").textContent = error.message; return; }
   const generation = ++pbsGeneration;
   const previousNamespace = el("pbs-namespace").value;
@@ -2218,7 +2218,7 @@ async function loadPbsDestinations() {
   pbsBusy = true; updatePbsControls();
   el("pbs-destination-status").textContent = "Connecting and listing destinations available to this token…";
   try {
-    const result = await invoke("browse_pbs", { connection, fingerprint: pbsAccepted.sha256, secret: el("pbs-secret").value || null, serverId: editingPbs, datastore });
+    const result = await invoke("browse_pbs", { connection, fingerprint: pbsAccepted?.sha256 || "", secret: el("pbs-secret").value || null, serverId: editingPbs, datastore });
     if (generation !== pbsGeneration) return;
     el("pbs-datastore").innerHTML = result.datastores.map((store) => `<option value="${escapeHtml(store)}">${escapeHtml(store)}</option>`).join("") || '<option value="">No accessible datastores</option>';
     el("pbs-datastore").value = result.selected_datastore || "";
@@ -2236,11 +2236,11 @@ function gatherPbsForm(requireName = true) {
   let repository = el("pbs-repository").value.trim(), fingerprint = el("pbs-fingerprint").value.trim();
   if (!pbsAdvanced()) {
     const setup = readPbsSetup(), target = readPbsTarget();
-    if (pbsAccepted?.target !== target.key) throw new Error("Preview and explicitly accept this PBS server's certificate.");
-    repository = pbsRepository(setup, pbsDestination()); fingerprint = pbsAccepted.sha256;
+    if (!window.pbsgui.ignoreCertificateErrors && pbsAccepted?.target !== target.key) throw new Error("Preview and explicitly accept this PBS server's certificate.");
+    repository = pbsRepository(setup, pbsDestination()); fingerprint = pbsAccepted?.sha256 || "";
     if (!el("pbs-secret").value && pbsStoredIdentity !== pbsIdentityKey(setup)) throw new Error("Enter the API token secret for this server and identity.");
   }
-  if (!repository || !fingerprint) throw new Error("Enter the repository and fingerprint, or use guided setup.");
+  if (!repository || (!fingerprint && !window.pbsgui.ignoreCertificateErrors)) throw new Error("Enter the repository and fingerprint, or use guided setup.");
   const secret = el("pbs-secret").value || null;
   if (!editingPbs && !secret) throw new Error("An API token secret is required for a new server.");
   return { server: { id: editingPbs || createId(), name: name || "PBS", repository, fingerprint }, secret };

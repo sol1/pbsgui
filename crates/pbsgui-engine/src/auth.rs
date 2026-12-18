@@ -401,6 +401,8 @@ impl Auth {
             None
         };
         let reply = match request {
+            Request::GetTlsSettings => Ok(Reply::TlsSettings { ignore_certificate_errors: pbsgui_core::tls::ignored() }),
+            Request::SaveTlsSettings { ignore_certificate_errors } => pbsgui_core::tls::save(ignore_certificate_errors).map(|_| Reply::TlsSettings { ignore_certificate_errors }),
             Request::GetProxmoxAuth=>crate::proxmox_auth::settings().await.map(|view|Reply::ProxmoxAuth{view}),
             Request::PreviewProxmoxCertificate{endpoint}=>crate::proxmox_auth::preview(&endpoint).await.map(|view|Reply::ProxmoxAuth{view}),
             Request::TrustProxmoxCertificate{endpoint,sha256,confirmed}=>crate::proxmox_auth::trust(&endpoint,&sha256,confirmed).await.map(|_|Reply::Finished{success:true,message:"Proxmox certificate trust saved permanently. Sign in again through Proxmox.".into()}),
@@ -487,6 +489,7 @@ fn allowed(role: UserRole, request: &Request) -> bool {
     if matches!(
         request,
         Request::ListUsers
+            | Request::SaveTlsSettings { .. }
             | Request::GetProxmoxAuth
             | Request::PreviewProxmoxCertificate { .. }
             | Request::TrustProxmoxCertificate { .. }
@@ -531,6 +534,7 @@ fn allowed(role: UserRole, request: &Request) -> bool {
             | Request::GetEncryptionKey { .. }
             | Request::GetNotifications
             | Request::GetMetrics
+            | Request::GetTlsSettings
             | Request::ListSqlPending
     )
 }

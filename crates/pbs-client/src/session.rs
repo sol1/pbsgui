@@ -262,6 +262,9 @@ pub fn tls_connector(fingerprint: &str) -> Result<TlsConnector> {
 
 /// Shared certificate-pinned configuration for authenticated HTTPS clients.
 pub fn pinned_tls_config(fingerprint: &str) -> Result<Arc<ClientConfig>> {
+    if CERTIFICATE_POLICY.get().is_some_and(|policy| policy()) {
+        return unverified_tls_config();
+    }
     let provider = rustls::crypto::aws_lc_rs::default_provider();
     let algs = provider.signature_verification_algorithms;
     let verifier = PinnedVerifier {
@@ -281,6 +284,29 @@ pub fn pinned_tls_config(fingerprint: &str) -> Result<Arc<ClientConfig>> {
 struct PreviewVerifier {
     signatures: PinnedVerifier,
     certificate: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+}
+static CERTIFICATE_POLICY: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+/// Install an application policy for outbound certificate validation. Default: verify.
+pub fn set_certificate_policy(policy: fn() -> bool) {
+    let _ = CERTIFICATE_POLICY.set(policy);
+}
+fn unverified_tls_config() -> Result<Arc<ClientConfig>> {
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let verifier = PreviewVerifier {
+        signatures: PinnedVerifier {
+            expected: [0; 32],
+            algs: provider.signature_verification_algorithms,
+        },
+        certificate: Arc::new(std::sync::Mutex::new(None)),
+    };
+    Ok(Arc::new(
+        ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| PbsError::Protocol(format!("tls config: {e}")))?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth(),
+    ))
 }
 
 impl ServerCertVerifier for PreviewVerifier {
