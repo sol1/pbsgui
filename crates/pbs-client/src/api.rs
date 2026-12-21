@@ -138,6 +138,17 @@ impl ApiClient {
     }
 
     async fn get(&self, path_and_query: &str) -> Result<Vec<u8>> {
+        if self.secret.is_empty() {
+            return Err(PbsError::Auth("API token secret is required".into()));
+        }
+        if [&self.host, &self.auth_id, &self.secret]
+            .iter()
+            .any(|value| value.chars().any(char::is_control))
+        {
+            return Err(PbsError::Protocol(
+                "PBS connection fields must not contain control characters".into(),
+            ));
+        }
         let connector = session::tls_connector(&self.fingerprint)?;
         let tcp = TcpStream::connect((self.host.as_str(), self.port)).await?;
         let server_name = ServerName::try_from(self.host.clone())
@@ -146,14 +157,13 @@ impl ApiClient {
 
         let request = format!(
             "GET {path} HTTP/1.1\r\n\
-             Host: {host}:{port}\r\n\
+             Host: {authority}\r\n\
              Authorization: PBSAPIToken={auth}:{secret}\r\n\
              Accept: application/json\r\n\
              Connection: close\r\n\
              \r\n",
             path = path_and_query,
-            host = self.host,
-            port = self.port,
+            authority = crate::repository::authority(&self.host, self.port),
             auth = self.auth_id,
             secret = self.secret,
         );
@@ -166,12 +176,24 @@ impl ApiClient {
         loop {
             match tls.read(&mut buf).await {
                 Ok(0) => break,
-                Ok(n) => raw.extend_from_slice(&buf[..n]),
+                Ok(n) => {
+                    if raw.len() + n > 8 * 1024 * 1024 {
+                        return Err(PbsError::Protocol(
+                            "PBS metadata response exceeds 8 MiB".into(),
+                        ));
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
                 Err(e) => return Err(e.into()),
             }
         }
-        parse_http_response(&raw)
+        parse_http_response(&raw).map_err(|error| match error {
+            PbsError::Protocol(message) => {
+                PbsError::Protocol(message.replace(&self.secret, "[redacted]"))
+            }
+            other => other,
+        })
     }
 }
 

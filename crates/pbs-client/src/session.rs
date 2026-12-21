@@ -316,13 +316,12 @@ impl H2Conn {
 
         let request = format!(
             "GET {path} HTTP/1.1\r\n\
-             Host: {host}:{port}\r\n\
+             Host: {authority}\r\n\
              Authorization: PBSAPIToken={auth}:{secret}\r\n\
              Upgrade: {protocol_id}\r\n\
              Connection: upgrade\r\n\
              \r\n",
-            host = params.host,
-            port = params.port,
+            authority = crate::repository::authority(&params.host, params.port),
             auth = params.auth_id,
             secret = params.secret,
         );
@@ -360,7 +359,7 @@ impl H2Conn {
 
         Ok(Self {
             send,
-            authority: format!("{}:{}", params.host, params.port),
+            authority: crate::repository::authority(&params.host, params.port),
         })
     }
 
