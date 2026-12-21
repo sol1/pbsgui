@@ -12,12 +12,24 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to build and publish
+        required: true
+        type: string
+      skip_validation:
+        description: Skip optional release validation for an expedited rebuild
+        default: false
+        type: boolean
 
 permissions:
   contents: write # create the release and upload the installer
 
 env:
   CARGO_TERM_COLOR: always
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+  PBSGUI_SKIP_RELEASE_VALIDATION: ${{ inputs.skip_validation && 'true' || 'false' }}
 
 jobs:
   release-windows:
@@ -30,9 +42,14 @@ jobs:
       SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
       SM_CODE_SIGNING_CERT_SHA1_HASH: ${{ vars.SM_CODE_SIGNING_CERT_SHA1_HASH }}
     steps:
+      - name: Validate requested release tag
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9._-]*$') { throw 'An existing version tag is required.' }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ env.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Install NASM (needed to build ring)
         uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1
@@ -108,12 +125,13 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $fullver = $env:GITHUB_REF_NAME.TrimStart('v')
+          $fullver = $env:RELEASE_TAG.TrimStart('v')
           # The installer/product version must be a plain numeric semver, so drop
           # any prerelease suffix (0.3.0-rc.1 -> 0.3.0) for what Tauri/NSIS stamp.
           # The full tag still names the GitHub Release and the in-app build string.
           $numver = ($fullver -split '-')[0]
-          $short = $env:GITHUB_SHA.Substring(0, 7)
+          $short = (git rev-parse --short=7 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the checked-out release commit.' }
           "PBSGUI_VERSION=$numver"          | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_INSTALLER_VERSION=$fullver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_BUILD=$fullver ($short)"  | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -144,7 +162,7 @@ jobs:
 
       - name: Package Server Core web interface
         shell: pwsh
-        run: ./scripts/build-server-core.ps1 -SkipBuild -Version $env:GITHUB_REF_NAME
+        run: ./scripts/build-server-core.ps1 -SkipBuild -Version $env:RELEASE_TAG
 
       - name: Stage selectable interfaces as Tauri sidecars
         shell: pwsh
@@ -195,21 +213,26 @@ jobs:
           tauri build @configs --config src-tauri/webview-online.conf.json
           if ($LASTEXITCODE -ne 0) { throw 'Online installer build failed.' }
           ./scripts/Export-WindowsInstaller.ps1 -Version $env:PBSGUI_INSTALLER_VERSION -Variant Online
-          ./scripts/Test-NsisPayload.ps1
-          ./scripts/Test-Updates.ps1
+          if ($env:PBSGUI_SKIP_RELEASE_VALIDATION -ne 'true') {
+            pwsh -NoProfile -File ./scripts/Test-NsisPayload.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS payload validation failed.' }
+            pwsh -NoProfile -File ./scripts/Test-Updates.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'Updater staging validation failed.' }
+          }
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Package unified Windows ZIP
         shell: pwsh
-        run: ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version $env:GITHUB_REF_NAME
+        run: ./scripts/build-server-core.ps1 -SkipBuild -IncludeDesktop -Version $env:RELEASE_TAG
 
       - name: Build separate SQL-host service installer and ZIP
         shell: pwsh
         env:
           SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
-        run: ./scripts/build-service.ps1 -SkipBuild -Version $env:GITHUB_REF_NAME
+        run: ./scripts/build-service.ps1 -SkipBuild -Version $env:RELEASE_TAG
 
       - name: Test release package listeners and configuration diagnostics
+        if: ${{ !inputs.skip_validation }}
         shell: pwsh
         run: |
           foreach ($package in Get-ChildItem dist/*.zip) {
@@ -249,7 +272,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          name: pbsgui ${{ github.ref_name }}
+          name: pbsgui ${{ env.RELEASE_TAG }}
+          tag_name: ${{ env.RELEASE_TAG }}
           body_path: .github/RELEASE_NOTES.md
           # Append the auto-generated commit/PR list since the previous tag.
           generate_release_notes: true

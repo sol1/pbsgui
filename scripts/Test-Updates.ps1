@@ -45,3 +45,6 @@ try {
     Assert (-not (Test-Path -LiteralPath (Join-Path $fixture 'escaped.txt'))) 'Archive escaped staging.'
     Write-Output 'Passed updater staging, component preservation, checksum and 4 unsafe archive path scenarios. No machine services or credentials were changed.'
 } finally { $env:ProgramData=$oldProgramData }
+# Negative fixtures run native children that intentionally exit 1. Do not leak
+# their status into the surrounding GitHub Actions PowerShell wrapper on success.
+$global:LASTEXITCODE=0
