@@ -1,4 +1,10 @@
-# PBSGui Cormier Core 0.4.0-cormier-core.19
+# PBSGui Cormier Core 0.4.0-cormier-core.19.1
+
+Rebuild of Core 19 with the same application functionality. Core 19's empty
+published release became immutable before assets could be attached. This version
+uploads all files to a draft before publication, retains recovery artifacts and
+uses the existing Windows dependency cache. No Core 19 tag or release was moved
+or replaced.
 
 Adds automatic application updates from Cormier-Solutions-LLC/pbsgui GitHub
 releases. The repository remote, service download links and maintenance links
