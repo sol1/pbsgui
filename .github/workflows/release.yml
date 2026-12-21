@@ -15,8 +15,12 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing version tag to build and publish
+        description: Version tag to build and publish
         required: true
+        type: string
+      source_commit:
+        description: Optional full source commit for a new, unpublished version tag
+        required: false
         type: string
       skip_validation:
         description: Skip optional release validation for an expedited rebuild
@@ -29,6 +33,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+  RELEASE_SOURCE: ${{ inputs.source_commit || '' }}
   PBSGUI_SKIP_RELEASE_VALIDATION: ${{ inputs.skip_validation && 'true' || 'false' }}
 
 jobs:
@@ -44,13 +49,23 @@ jobs:
     steps:
       - name: Validate requested release tag
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9._-]*$') { throw 'An existing version tag is required.' }
+          if ($env:RELEASE_SOURCE -and $env:RELEASE_SOURCE -notmatch '^[a-fA-F0-9]{40}$') { throw 'A full source commit is required.' }
+          $existing = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG" 2>$null
+          $lookupStatus = $LASTEXITCODE
+          $global:LASTEXITCODE = 0
+          if ($lookupStatus -eq 0 -and ($existing | ConvertFrom-Json).immutable) { throw 'This release is already immutable. Use a new version tag; do not rebuild a locked release.' }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.source_commit || env.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: build-windows
       - name: Install NASM (needed to build ring)
         uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1
       - name: Install Tauri CLI
@@ -132,6 +147,8 @@ jobs:
           $numver = ($fullver -split '-')[0]
           $short = (git rev-parse --short=7 HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the checked-out release commit.' }
+          $releaseCommit = (git rev-parse HEAD).Trim()
+          "RELEASE_COMMIT=$releaseCommit" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_VERSION=$numver"          | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_INSTALLER_VERSION=$fullver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_BUILD=$fullver ($short)"  | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -204,6 +221,13 @@ jobs:
             $configs += @('--config', 'src-tauri/signing.gen.conf.json')
           }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          # Restored CI caches can contain an installer from a different build version.
+          $bundleRoot = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE 'target/release/bundle/nsis'))
+          $workspaceRoot = [IO.Path]::GetFullPath($env:GITHUB_WORKSPACE).TrimEnd('\') + '\'
+          if (-not $bundleRoot.StartsWith($workspaceRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid cached bundle directory.' }
+          foreach ($oldInstaller in @(Get-ChildItem -LiteralPath $bundleRoot -Filter '*_x64-setup.exe' -File -ErrorAction SilentlyContinue)) {
+            Remove-Item -LiteralPath $oldInstaller.FullName -Force
+          }
           # 1) Full offline installer (bundles WebView2).
           tauri build @configs
           if ($LASTEXITCODE -ne 0) { throw 'Offline installer build failed.' }
@@ -269,11 +293,26 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "signature verification failed for $($f.Name)" }
           }
 
-      - name: Publish GitHub Release
+      - name: Preserve built release packages
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-release-packages-${{ env.RELEASE_TAG }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 3
+
+      - name: Upload all files to draft release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: pbsgui ${{ env.RELEASE_TAG }}
           tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ env.RELEASE_COMMIT }}
+          draft: true
           body_path: .github/RELEASE_NOTES.md
           # Append the auto-generated commit/PR list since the previous tag.
           generate_release_notes: true
@@ -287,3 +326,10 @@ jobs:
             dist/*.zip
             dist/*.sha256
           fail_on_unmatched_files: true
+      - name: Publish completed release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --draft=false
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the completed draft release failed; recover packages from the workflow artifact.' }
