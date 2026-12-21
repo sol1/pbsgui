@@ -34,6 +34,7 @@ base64 = { workspace = true }
 argon2 = "0.5"
 hmac = "0.12"
 jiff = "1.1"
+semver = "1"
 # Notifications: HTTP (Slack/generic webhook) and SMTP email. rustls TLS to match
 # the rest of the stack (no OpenSSL/native-tls).
 reqwest = { version = "0.12", default-features = false, features = [

@@ -430,6 +430,7 @@ Section Uninstall
   Delete "$INSTDIR\LOCAL-ACCOUNTS.md"
   Delete "$INSTDIR\SQL-CREDENTIALS.md"
   Delete "$INSTDIR\CONFIGURATION-BACKUP.md"
+  Delete "$INSTDIR\UPDATES.md"
   Delete "$INSTDIR\SERVICE.md"
   Delete "$INSTDIR\New-PBSGuiSqlCredentialScript.ps1"
   Delete "$INSTDIR\sql-metadata\metadata-state.sql"

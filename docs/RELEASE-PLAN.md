@@ -100,3 +100,11 @@ access independently of Proxmox trust/availability and repair console input mode
 Provide explicit persisted Proxmox certificate rotation without rejoining. Add
 password-encrypted application configuration download, scheduled PBS jobs and
 portable staged recovery of settings, credentials and backup encryption keys.
+
+## Core 19 — Automatic application updates
+
+Adds GitHub release checks, configurable download/install policy, local-time
+weekday/monthly/ordinal-weekday installation windows and manual controls. Uses
+the canonical Cormier-Solutions-LLC/pbsgui repository. Windows upgrades verify
+checksums, preserve installed components, defer active work and use a separate
+helper with program-file rollback. See [UPDATES.md](UPDATES.md).

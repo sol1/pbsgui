@@ -162,6 +162,8 @@ fn included(name: &str) -> bool {
     !matches!(
         first,
         "pending-sql"
+            | "updates"
+            | "updates-state.json"
             | "changedet"
             | "state"
             | "logs"
@@ -432,6 +434,12 @@ fn apply_pending_at(root: &Path) -> anyhow::Result<()> {
         let target = path(root, name)?;
         std::fs::create_dir_all(target.parent().unwrap())?;
         let mut bytes = STANDARD.decode(value)?;
+        if name == "update-settings.json" && !record.resume_schedules {
+            let mut settings: pbsgui_ipc::UpdateSettings =
+                serde_json::from_value(store_value(&bytes, &snapshot.credentials)?)?;
+            settings.auto_install = false;
+            bytes = sign_value(&settings, &snapshot.credentials)?;
+        }
         if name == "jobs.json" && !record.resume_schedules {
             let mut jobs: Vec<pbsgui_ipc::Job> =
                 serde_json::from_value(store_value(&bytes, &snapshot.credentials)?)?;
@@ -540,6 +548,17 @@ mod tests {
             credentials: BTreeMap::from([(key.into(), "fixture restored secret".into())]),
         };
         snapshot.files.insert("jobs.json".into(),STANDARD.encode(serde_json::to_vec(&serde_json::json!([{"id":"fixture","name":"fixture","source":{"type":"files","sources":["C:\\Data"]},"destination":{"type":"pbs","server_id":"pbs","backup_id":"fixture"},"schedule":{"kind":"daily","hour":2,"minute":0},"encrypted":false,"compress":true}])).unwrap()));
+        snapshot.files.insert(
+            "update-settings.json".into(),
+            STANDARD.encode(
+                serde_json::to_vec(&pbsgui_ipc::UpdateSettings {
+                    auto_download: true,
+                    auto_install: true,
+                    ..Default::default()
+                })
+                .unwrap(),
+            ),
+        );
         let record = Pending {
             data: seal(&snapshot, PASS).unwrap(),
             resume_schedules: false,
@@ -565,6 +584,15 @@ mod tests {
             serde_json::from_slice(&std::fs::read(destination.path().join("jobs.json")).unwrap())
                 .unwrap();
         assert_eq!(jobs[0].schedule, pbsgui_ipc::Schedule::Manual);
+        let updates: pbsgui_ipc::UpdateSettings = serde_json::from_value(
+            store_value(
+                &std::fs::read(destination.path().join("update-settings.json")).unwrap(),
+                &snapshot.credentials,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!updates.auto_install);
         let web: serde_json::Value =
             serde_json::from_slice(&std::fs::read(destination.path().join("web.json")).unwrap())
                 .unwrap();

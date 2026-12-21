@@ -365,7 +365,7 @@ async fn route(
     Ok((target, client, state, kind, copy_only))
 }
 
-fn no_reparse(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn no_reparse(path: &Path) -> anyhow::Result<()> {
     for ancestor in path.ancestors() {
         if let Ok(metadata) = std::fs::symlink_metadata(ancestor) {
             ensure!(

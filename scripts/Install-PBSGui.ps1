@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$InstallDirectory = "$env:ProgramFiles\PBSGui",
-    [ValidateSet('Service','Desktop','Web','Cli','All')][string]$Components,
+    [ValidateSet('Service','Desktop','Web','Cli','All','Existing')][string]$Components,
     [switch]$CliOnly,
     [switch]$NonInteractive,
     [switch]$AddToPath,
