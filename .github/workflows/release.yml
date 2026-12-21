@@ -221,6 +221,13 @@ jobs:
             $configs += @('--config', 'src-tauri/signing.gen.conf.json')
           }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          # Restored CI caches can contain an installer from a different build version.
+          $bundleRoot = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE 'target/release/bundle/nsis'))
+          $workspaceRoot = [IO.Path]::GetFullPath($env:GITHUB_WORKSPACE).TrimEnd('\') + '\'
+          if (-not $bundleRoot.StartsWith($workspaceRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid cached bundle directory.' }
+          foreach ($oldInstaller in @(Get-ChildItem -LiteralPath $bundleRoot -Filter '*_x64-setup.exe' -File -ErrorAction SilentlyContinue)) {
+            Remove-Item -LiteralPath $oldInstaller.FullName -Force
+          }
           # 1) Full offline installer (bundles WebView2).
           tauri build @configs
           if ($LASTEXITCODE -ne 0) { throw 'Offline installer build failed.' }
