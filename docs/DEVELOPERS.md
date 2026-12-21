@@ -29,10 +29,11 @@ build plus manual testing.
 ### Linux (cross-platform crates and the Tauri GUI)
 
 Install the WebKitGTK and SVG development packages the Tauri app links against,
+and the OpenSSL headers tiberius's native-tls backend needs on Linux,
 for example on Debian/Ubuntu:
 
 ```
-sudo apt-get install libwebkit2gtk-4.1-dev librsvg2-dev
+sudo apt-get install libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev pkg-config
 ```
 
 The GUI compiles and lints on Linux, but the window cannot be shown without a
