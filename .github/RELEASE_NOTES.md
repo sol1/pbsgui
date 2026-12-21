@@ -1,6 +1,11 @@
 pbsgui backs up Windows files and Microsoft SQL Server to a Proxmox Backup Server
 (PBS), with browse and point-in-time restore.
 
+## Release candidate
+
+This is the candidate build for 0.3.0. It needs a final pass on Windows before
+it becomes the release; use v0.2.0 for production until then.
+
 ## New in this release
 
 Everything since v0.2.0, including what shipped in the 0.3.0 release candidates.
