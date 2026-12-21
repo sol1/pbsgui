@@ -123,7 +123,7 @@ part of an upgrade: existing encrypted snapshots still need their original key.
 On a Windows development machine with Rust/MSVC and C++ Build Tools:
 
 ```powershell
-git clone --branch codex/development https://github.com/cormierconsulting/pbsgui.git
+git clone --branch codex/development https://github.com/Cormier-Solutions-LLC/pbsgui.git
 cd pbsgui
 powershell -File scripts/build-server-core.ps1 -Version development
 ```

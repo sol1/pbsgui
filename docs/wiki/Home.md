@@ -43,3 +43,5 @@ The automated local and native package checks have passed. Live PBS/SQL recovery
 VSS, service reboot behavior and Always On qualification must still be performed
 against the intended environment before production use. The test guide makes
 those boundaries explicit.
+
+- [Automatic application updates](Automatic-Updates): GitHub checks, downloads and installation schedules.

@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [string]$Repository = 'cormierconsulting/pbsgui',
+    [string]$Repository = 'Cormier-Solutions-LLC/pbsgui',
     [string]$Branch = 'codex/development',
     [string]$WikiDirectory,
     [switch]$GenerateOnly

@@ -135,6 +135,7 @@ impl Client {
         let streaming = matches!(
             request,
             Request::RunJob { .. }
+                | Request::DownloadUpdate
                 | Request::Restore { .. }
                 | Request::RestoreSql { .. }
                 | Request::RestoreSqlToFile { .. }

@@ -33,6 +33,7 @@ mod sql;
 mod sqlsched;
 #[cfg(test)]
 mod test_tls;
+mod updates;
 
 // The config directory, OS secret store, and signed on-disk stores live in the
 // shared core crate now, parameterized by a per-app profile. Re-export them under
@@ -362,6 +363,8 @@ mod instance_tests {
 
 /// Run the scheduler and the IPC server until the process stops.
 pub(crate) async fn run_engine(store: Arc<JobStore>, socket: &str) -> anyhow::Result<()> {
+    updates::initialize();
+    tokio::spawn(updates::run());
     let auth = auth::Auth::machine()?;
     let scheduler_store = store.clone();
     tokio::spawn(async move { scheduler::run(scheduler_store).await });

@@ -223,6 +223,11 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
                 .await;
         }
         Request::AuthStatus
+        | Request::GetUpdates
+        | Request::SaveUpdateSettings { .. }
+        | Request::CheckUpdates
+        | Request::DownloadUpdate
+        | Request::InstallUpdate
         | Request::GetTlsSettings
         | Request::SaveTlsSettings { .. }
         | Request::AuthProvider

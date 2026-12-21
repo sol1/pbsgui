@@ -21,7 +21,7 @@
     const version=String(view.build||"").split(" ")[0];
     const link=$("services-installer");
     if(/^\d+\.\d+\.\d+-cormier-core\.\d+$/.test(version)){
-      link.href=`https://github.com/cormierconsulting/pbsgui/releases/download/v${version}/pbsgui-service_${version}_x64-setup.exe`;
+      link.href=`https://github.com/Cormier-Solutions-LLC/pbsgui/releases/download/v${version}/pbsgui-service_${version}_x64-setup.exe`;
       link.classList.remove("hidden");
     }
     $("services-enroll").classList.toggle("hidden",role()!=="admin");

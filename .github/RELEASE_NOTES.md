@@ -1,80 +1,34 @@
-# PBSGui Cormier Core 0.4.0-cormier-core.18
+# PBSGui Cormier Core 0.4.0-cormier-core.19
 
-Adds Settings > Outbound TLS certificates > Ignore TLS certificate errors globally.
-The setting is persistent, Admin-only and disabled by default. When enabled,
-SQL, PBS, Proxmox and outbound relay connections retain encryption but skip
-certificate/fingerprint validation. SQL/PBS/Proxmox setup no longer requires
-individual certificate acceptance. Discovered SQL endpoints still require approval.
-Configuration backups include this setting.
+Adds automatic application updates from Cormier-Solutions-LLC/pbsgui GitHub
+releases. The repository remote, service download links and maintenance links
+also use the new organization.
 
-Fixes the metadata certificate principal's missing VIEW ANY DEFINITION permission
-for Always On catalog queries. Existing installations can select Repair metadata
-helpers in the credential wizard, preview using temporary administrator credentials,
-confirm and apply without replacing the backup login/password or saved connection.
-The runtime login receives no broad server metadata grants.
+Settings > Application updates provides automatic checks, release channels,
+automatic downloads, automatic installation and manual check/download/install.
+Checks default to every six hours, including Cormier prereleases; automatic
+download and installation remain off until configured.
 
-Replica selection errors now distinguish reachable but ineligible endpoints from
-connection/metadata failures. They include roles, backup preference and individual
-endpoint errors, so an unavailable primary is not hidden by a responding secondary.
+Installation schedules support every day, selected weekdays, a numbered day of
+the month, and first/second/third/fourth/last weekday of the month. Times use the
+server's local timezone. The installation window defaults to two hours, with
+busy work deferred within that window and one installation per occurrence.
 
-Checks skipped and CI waiting bypassed at the user's explicit request.
+Windows downloads require the completed release ZIP and checksum. Verify SHA-256
+against the release checksum and GitHub asset digest before staging; reverify
+before execution. A separate hidden helper validates archive paths, preserves
+the installed component combination and previous program files, restarts services,
+and attempts program-file rollback on failure. Active operations, pending SQL
+uploads, open desktop/console windows and SQL provisioning helpers defer install.
 
-Fixes SQL provisioning error 15118 when creating the metadata signing
-certificate. Its generated private-key password previously contained only
-lowercase hexadecimal characters. Certificate and backup-login passwords now
-retain 256 bits of randomness and include uppercase, lowercase, numeric and
-symbol characters. SQL password policy remains enabled. Existing logins,
-passwords and certificates are not reset.
+The CLI adds updates status/check/download/install/configure. Update settings
+are included in configuration backups, while package caches and transient state
+are excluded. Normal configuration restoration disables automatic installation
+unless schedules are explicitly resumed.
 
-Fixes Always On credential creation being blocked by database CONTROL checks on
-secondary replicas. Database CONTROL is required on writable primaries; AG
-secondaries receive the database user and grants through replication. Each
-selected database must have an approved writable primary, and every instance
-still requires the temporary provisioning identity to have CONTROL SERVER.
-Unavailable/read-only databases and missing writable primaries now have specific
-blocker messages. Backup login permissions remain scoped.
+Includes Core 18 global TLS certificate policy and existing-account SQL helper
+repair, Core 17 SQL password-complexity repair, and Core 15 console/local-admin
+recovery, installer extraction fixes and configuration backup/recovery.
 
-This expedited release was requested without local checks or waiting for CI.
-
-Fixes online/offline installer extraction of nested SQL metadata files by creating
-each resource's parent directory before writing it. A native NSIS extraction
-regression now checks every bundled resource against its source hash.
-
-Restores permanent local Admin sign-in after Proxmox setup. The configuration
-console verifies those passwords offline, repairs inherited console input/echo
-modes and restores them on Ctrl+C. Elevated local administrators can create or
-reset the account with `pbsgui-config local-admin`.
-
-Proxmox certificate trust can be saved/rotated independently of joining, without
-recreating the reader credential or role mappings. Bounded provider discovery
-and local authentication keep recovery available during provider/certificate failures.
-
-Adds downloadable password-encrypted PBSGui configuration recovery files and
-scheduled configuration backup jobs to PBS. Includes settings, jobs, connections,
-certificate trust, credentials and encryption keys. Web/desktop and CLI offer
-inspection and staged restore; credentials are imported into the destination
-engine account. Original schedules resume only when explicitly selected.
-See the packaged CONFIGURATION-BACKUP.md guide.
-
-SQL credential setup now prompts to add a discovered Always On replica and trust
-its displayed certificate. The prompt shows the server, port, subject, issuer,
-validity dates and SHA-256 fingerprint. Accepting adds the endpoint to the same
-connection, pins that exact certificate and reruns preview automatically.
-Declining keeps credential creation blocked until the replica is reviewed.
-
-Corrects the server-permission check that could report a temporary provisioning
-administrator, including sa, as lacking permission and leave Create required
-credentials disabled. The same correction applies to readiness and native
-metadata access. Routine backups retain the restricted credential model.
-
-Credential setup explains blockers beside the creation button, including existing
-login names, missing provisioning permissions, Windows-only authentication and
-replicas awaiting approval. A successful preview still requires explicit review
-confirmation. Editing the setup invalidates earlier approvals.
-
-Includes Core 13 Proxmox VE sign-in, access-group roles and single-use local admin
-recovery, Core 12 service-only packages and same-port HTTP-to-HTTPS redirects,
-and Core 11 firewall ownership protection. Installer names include the full
-0.4.0-cormier-core.18 version. Fork artifacts are unsigned. Automated fixtures
-cover provisioning UI, certificate approval, declined/failed previews and stale
-responses; live SQL/PBS provisioning and backup qualification remains separate.
+Windows service stop/replacement/restart was not performed on a live installation
+as part of development. Fork artifacts remain unsigned.

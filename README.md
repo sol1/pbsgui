@@ -85,7 +85,7 @@ progress, and the roadmap.
 ## Install
 
 For this fork's web interface, download the **pbsgui-server-core-windows-x64**
-artifact from [Server Core workflow runs](https://github.com/cormierconsulting/pbsgui/actions/workflows/headless.yml),
+artifact from [Server Core workflow runs](https://github.com/Cormier-Solutions-LLC/pbsgui/actions/workflows/headless.yml),
 or build it with `scripts/build-server-core.ps1`. Extract the ZIP and run
 `Install-ServerCore.ps1` in an elevated PowerShell console. Launch
 `pbsgui-config.exe` to configure HTTPS, the listener and administrator access key.
@@ -161,3 +161,12 @@ installer, and the development loop.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+## Automatic updates
+
+Settings > Application updates checks the GitHub releases in
+[Cormier-Solutions-LLC/pbsgui](https://github.com/Cormier-Solutions-LLC/pbsgui).
+Configure automatic downloads and an installation window for selected weekdays,
+a day of the month, or patterns such as first Monday. The Windows updater retains
+the installed interfaces and waits for active backup/restore work. See
+[automatic update settings and CLI commands](docs/UPDATES.md).

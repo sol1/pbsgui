@@ -144,7 +144,7 @@ DST gaps (including half-hour changes), repeated times and leap-year month ends.
 
 The non-dependency scanner counts above record the earlier full scan at revision
 `1026905`. Every push repeats all security gates; use the latest
-[security workflow reports](https://github.com/cormierconsulting/pbsgui/actions/workflows/security.yml)
+[security workflow reports](https://github.com/Cormier-Solutions-LLC/pbsgui/actions/workflows/security.yml)
 for the exact source revision and its informational observations.
 
 ## Reproduction and boundaries

@@ -19,10 +19,21 @@ function Test-PBSGuiWebView {
     return $false
 }
 function Get-PBSGuiInstallPlan {
-    param([string]$PayloadDirectory,[string]$InstallDirectory,[ValidateSet('Service','Desktop','Web','Cli','All')][string]$Components)
+    param([string]$PayloadDirectory,[string]$InstallDirectory,[ValidateSet('Service','Desktop','Web','Cli','All','Existing')][string]$Components)
     if (-not $Components) { throw 'A component selection is required.' }
     if (-not [IO.Path]::IsPathRooted($InstallDirectory)) { throw 'Installation directory must be an absolute path.' }
     $selected=if ($Components -eq 'All') { @('Desktop','Web','Cli') } else { @($Components) }
+    if ($Components -eq 'Existing') {
+        if (-not (Test-Path -LiteralPath (Join-Path $InstallDirectory 'pbsgui-engine.exe') -PathType Leaf)) { throw 'No existing PBSGui engine was found.' }
+        if (Test-Path -LiteralPath (Join-Path $env:ProgramData 'pbsgui/managed-service.json')) { $selected=@('Service') }
+        else {
+            $selected=@()
+            foreach ($entry in @(@('Desktop','pbsgui.exe'),@('Web','pbsgui-web.exe'),@('Cli','pbsgui-cli.exe'))) {
+                if (Test-Path -LiteralPath (Join-Path $InstallDirectory $entry[1]) -PathType Leaf) { $selected+= $entry[0] }
+            }
+            if (-not $selected.Count) { throw 'Cannot determine installed interfaces; use the interactive installer.' }
+        }
+    }
     $files=@('pbsgui-engine.exe','Install-PBSGui.ps1','PBSGui.Installer.psm1','Manage-PBSGui.ps1','PBSGui.Maintenance.psm1')
     if ('Desktop' -in $selected) { $files+= 'pbsgui.exe' }
     if ('Web' -in $selected) { $files+= @('pbsgui-web.exe','pbsgui-config.exe') }
@@ -30,7 +41,7 @@ function Get-PBSGuiInstallPlan {
     foreach ($file in $files) {
         if (-not (Test-Path -LiteralPath (Join-Path $PayloadDirectory $file) -PathType Leaf)) { throw "Package is missing $file. Desktop/All require the unified Windows package; headless ZIPs support Web or Cli." }
     }
-    foreach ($guide in @('LICENSE','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','SERVICE.md','CONFIGURATION-BACKUP.md','New-PBSGuiSqlCredentialScript.ps1')) {
+    foreach ($guide in @('LICENSE','INSTALLATION.md','SECURITY-VALIDATION.md','SERVER-CORE.md','CLI.md','LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','SERVICE.md','CONFIGURATION-BACKUP.md','UPDATES.md','New-PBSGuiSqlCredentialScript.ps1')) {
         if (Test-Path -LiteralPath (Join-Path $PayloadDirectory $guide)) { $files+=$guide }
     }
     foreach ($name in @('metadata-state.sql','metadata-backup.sql','metadata-topology.sql')) {

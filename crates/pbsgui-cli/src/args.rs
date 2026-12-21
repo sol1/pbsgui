@@ -39,6 +39,11 @@ pub struct Cli {
 pub enum Command {
     /// Generate a one-use local admin token. Requires an elevated local terminal.
     AdminToken,
+    /// Check, download, schedule and install GitHub application updates.
+    Updates {
+        #[command(subcommand)]
+        action: Updates,
+    },
     /// Export, inspect, restore or schedule password-encrypted application configuration backups.
     Configuration {
         #[arg(long)]
@@ -122,6 +127,20 @@ pub enum Command {
     },
     /// Send a typed engine request from a JSON file, or '-' for stdin.
     Request {
+        #[arg(long)]
+        file: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Updates {
+    Status,
+    Check,
+    Download,
+    /// Restart installed Windows services to apply the verified update.
+    Install,
+    /// Save UpdateSettings from a JSON file.
+    Configure {
         #[arg(long)]
         file: PathBuf,
     },

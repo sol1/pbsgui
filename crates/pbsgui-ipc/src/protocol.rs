@@ -520,6 +520,60 @@ pub enum SqlTopology {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum UpdateSchedule {
+    Daily {
+        hour: u8,
+        minute: u8,
+    },
+    Weekly {
+        days: Vec<u8>,
+        hour: u8,
+        minute: u8,
+    },
+    Monthly {
+        day: u8,
+        hour: u8,
+        minute: u8,
+    },
+    MonthlyWeekday {
+        week: i8,
+        weekday: u8,
+        hour: u8,
+        minute: u8,
+    },
+}
+impl Default for UpdateSchedule {
+    fn default() -> Self {
+        Self::Daily { hour: 3, minute: 0 }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdateSettings {
+    pub enabled: bool,
+    pub check_interval_minutes: u32,
+    pub include_prereleases: bool,
+    pub auto_download: bool,
+    pub auto_install: bool,
+    pub schedule: UpdateSchedule,
+    pub install_window_minutes: u32,
+}
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            check_interval_minutes: 360,
+            include_prereleases: true,
+            auto_download: false,
+            auto_install: false,
+            schedule: UpdateSchedule::default(),
+            install_window_minutes: 120,
+        }
+    }
+}
+
 /// A database on a discovered instance (filled by the probe step).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SqlDatabase {
@@ -644,6 +698,13 @@ impl std::fmt::Debug for DestCredentials {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
 pub enum Request {
+    GetUpdates,
+    SaveUpdateSettings {
+        settings: UpdateSettings,
+    },
+    CheckUpdates,
+    DownloadUpdate,
+    InstallUpdate,
     BackupConfiguration {
         password: String,
     },
@@ -1132,6 +1193,9 @@ pub enum Reply {
     TlsSettings {
         ignore_certificate_errors: bool,
     },
+    Updates {
+        view: serde_json::Value,
+    },
     /// Reply to [`Request::ListRelayAgents`].
     RelayAgents {
         agents: Vec<RelayAgentInfo>,
@@ -1174,6 +1238,7 @@ impl Reply {
             self,
             Reply::SqlProvisionPreview { .. }
                 | Reply::TlsSettings { .. }
+                | Reply::Updates { .. }
                 | Reply::SqlProvisioned { .. }
                 | Reply::SqlPending { .. }
                 | Reply::AuthStatus { .. }

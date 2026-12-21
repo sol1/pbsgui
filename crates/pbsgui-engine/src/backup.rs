@@ -270,6 +270,12 @@ pub async fn run_job_kind(
     sql_run: SqlRun,
     events: Sender<Reply>,
 ) -> anyhow::Result<RunReport> {
+    let _update_activity = crate::updates::ACTIVITY.read().await;
+    if crate::updates::installing() {
+        return Ok(RunReport::plain(
+            "paused: application update installation is in progress",
+        ));
+    }
     let claim = {
         let _configuration = crate::configuration::GATE.read().await;
         if crate::configuration::restore_pending() {

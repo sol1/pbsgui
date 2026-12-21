@@ -393,3 +393,20 @@ async fn role_revision_expiry_restart_and_rate_limit_fail_closed() {
     };
     assert!(message.contains("Too many"));
 }
+#[test]
+fn update_installation_and_policy_changes_require_admin() {
+    use pbsgui_ipc::{Request, UpdateSettings, UserRole};
+    for request in [
+        Request::SaveUpdateSettings {
+            settings: UpdateSettings::default(),
+        },
+        Request::CheckUpdates,
+        Request::DownloadUpdate,
+        Request::InstallUpdate,
+    ] {
+        assert!(super::allowed(UserRole::Admin, &request));
+        assert!(!super::allowed(UserRole::Config, &request));
+        assert!(!super::allowed(UserRole::ReadOnly, &request));
+    }
+    assert!(super::allowed(UserRole::ReadOnly, &Request::GetUpdates));
+}

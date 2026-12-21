@@ -129,6 +129,15 @@ fn configured_router(config: Config, settings: Option<crate::settings::Context>)
         )
         .route("/api/info", get(info))
         .route(
+            "/updates.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../../ui/updates.js"),
+                )
+            }),
+        )
+        .route(
             "/tls-settings.js",
             get(|| async {
                 asset(

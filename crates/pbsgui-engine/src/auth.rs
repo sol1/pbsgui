@@ -395,12 +395,35 @@ impl Auth {
             .await;
             return;
         }
+        let _update_activity = if !crate::updates::is_request(&request)
+            && !matches!(&request, Request::RunJob { .. })
+        {
+            let guard = crate::updates::ACTIVITY.read().await;
+            if crate::updates::installing() {
+                send(
+                    &mut responder,
+                    Err(anyhow::anyhow!(
+                        "Application update installation is in progress; reconnect shortly"
+                    )),
+                )
+                .await;
+                return;
+            }
+            Some(guard)
+        } else {
+            None
+        };
         let _configuration_guard = if crate::configuration::writes_configuration(&request) {
             Some(crate::configuration::GATE.write().await)
         } else {
             None
         };
         let reply = match request {
+            Request::GetUpdates => crate::updates::status().map(|view| Reply::Updates { view }),
+            Request::SaveUpdateSettings { settings } => crate::updates::configure(settings).await.map(|view| Reply::Updates { view }),
+            Request::CheckUpdates => crate::updates::action("check").await.map(|view| Reply::Updates { view }),
+            Request::DownloadUpdate => crate::updates::action("download").await.map(|view| Reply::Updates { view }),
+            Request::InstallUpdate => crate::updates::action("install").await.map(|view| Reply::Updates { view }),
             Request::GetTlsSettings => Ok(Reply::TlsSettings { ignore_certificate_errors: pbsgui_core::tls::ignored() }),
             Request::SaveTlsSettings { ignore_certificate_errors } => pbsgui_core::tls::save(ignore_certificate_errors).map(|_| Reply::TlsSettings { ignore_certificate_errors }),
             Request::GetProxmoxAuth=>crate::proxmox_auth::settings().await.map(|view|Reply::ProxmoxAuth{view}),
@@ -489,6 +512,10 @@ fn allowed(role: UserRole, request: &Request) -> bool {
     if matches!(
         request,
         Request::ListUsers
+            | Request::SaveUpdateSettings { .. }
+            | Request::CheckUpdates
+            | Request::DownloadUpdate
+            | Request::InstallUpdate
             | Request::SaveTlsSettings { .. }
             | Request::GetProxmoxAuth
             | Request::PreviewProxmoxCertificate { .. }
@@ -535,6 +562,7 @@ fn allowed(role: UserRole, request: &Request) -> bool {
             | Request::GetNotifications
             | Request::GetMetrics
             | Request::GetTlsSettings
+            | Request::GetUpdates
             | Request::ListSqlPending
     )
 }

@@ -31,7 +31,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $repoDir 'LICENSE') -Destination $packageDir -Force
     Copy-Item -LiteralPath (Join-Path $repoDir 'docs/SERVER-CORE.md') -Destination $packageDir -Force
     Copy-Item -LiteralPath (Join-Path $repoDir 'docs/CLI.md') -Destination $packageDir -Force
-    foreach ($name in @('LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','SERVICE.md','CONFIGURATION-BACKUP.md')) {
+    foreach ($name in @('LOCAL-ACCOUNTS.md','SQL-CREDENTIALS.md','SERVICE.md','CONFIGURATION-BACKUP.md','UPDATES.md')) {
         Copy-Item -LiteralPath (Join-Path $repoDir "docs/$name") -Destination $packageDir -Force
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'New-PBSGuiSqlCredentialScript.ps1') -Destination $packageDir -Force

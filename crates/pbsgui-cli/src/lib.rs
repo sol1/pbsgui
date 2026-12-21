@@ -89,6 +89,18 @@ pub async fn run() -> anyhow::Result<()> {
     }
     match command {
         Command::AdminToken => unreachable!(),
+        Command::Updates { action } => {
+            let request = match action {
+                Updates::Status => Request::GetUpdates,
+                Updates::Check => Request::CheckUpdates,
+                Updates::Download => Request::DownloadUpdate,
+                Updates::Install => Request::InstallUpdate,
+                Updates::Configure { file } => Request::SaveUpdateSettings {
+                    settings: read_json(&file)?,
+                },
+            };
+            execute(&client, request, args.yes).await?;
+        }
         Command::Configuration {
             action,
             recovery_password_file,
@@ -901,6 +913,7 @@ pub fn destructive(request: &Request) -> bool {
             | Request::RestoreConfiguration { .. }
             | Request::TrustProxmoxCertificate { .. }
             | Request::SaveTlsSettings { .. }
+            | Request::InstallUpdate
             | Request::ClearEncryptionKey { .. }
             | Request::ImportEncryptionKey { .. }
     )
@@ -968,6 +981,7 @@ pub(crate) async fn execute(client: &Client, request: Request, yes: bool) -> any
             Request::RestoreConfiguration{..}=>"Stage replacement of application configuration and credentials for the next engine restart?".into(),
             Request::TrustProxmoxCertificate{endpoint,..}=>format!("Replace the saved certificate pin for {}?",client::safe(endpoint)),
             Request::SaveTlsSettings { ignore_certificate_errors } => format!("Set global Ignore TLS certificate errors to {ignore_certificate_errors}?"),
+            Request::InstallUpdate => "Install the downloaded application update and restart PBSGui services?".into(),
             _ => unreachable!("destructive requests handled above"),
         };
         if !interactive::confirm(&message)? {
