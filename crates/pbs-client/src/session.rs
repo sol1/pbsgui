@@ -257,6 +257,10 @@ fn parse_fingerprint(fp: &str) -> Result<[u8; 32]> {
 /// PBS trust model. Public so the engine's relay agent pins its proxy the same
 /// way this client pins PBS.
 pub fn tls_connector(fingerprint: &str) -> Result<TlsConnector> {
+    // rustls 0.23.49 deprecates the ring provider for lacking post-quantum key
+    // exchange. PBS does not need it, and ring stays the single provider in the
+    // workspace so rustls never has to pick one at run time.
+    #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let algs = provider.signature_verification_algorithms;
     let verifier = PinnedVerifier {
