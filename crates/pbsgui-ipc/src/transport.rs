@@ -75,32 +75,24 @@ impl<Rep: Serialize> Responder<Rep> {
 
 /// On Windows, give the pipe a DACL allowing only SYSTEM and Builtin
 /// Administrators to connect, so the engine (which runs as LocalSystem and does
-/// privileged work) can only be driven by an administrator. Falls back to the
-/// default on error.
+/// privileged work) can only be driven by an administrator. Returns an error
+/// if the required security descriptor cannot be applied.
 ///
 /// This requires the GUI to run *elevated*: under UAC a normally launched process
 /// has a filtered token with the Administrators group deny-only, which would fail
 /// this check. The release GUI therefore ships a `requireAdministrator` manifest
 /// (see `src-tauri/build.rs`) so it is always elevated and can connect.
 #[cfg(windows)]
-fn with_pipe_security(options: ListenerOptions<'_>) -> ListenerOptions<'_> {
+fn with_pipe_security(options: ListenerOptions<'_>) -> io::Result<ListenerOptions<'_>> {
     use interprocess::os::windows::local_socket::ListenerOptionsExt;
     use interprocess::os::windows::security_descriptor::SecurityDescriptor;
     use widestring::U16CString;
 
     // SYSTEM and Builtin Administrators only (the GUI runs elevated to match).
     const SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)";
-    let wide = match U16CString::from_str(SDDL) {
-        Ok(wide) => wide,
-        Err(_) => return options,
-    };
-    match SecurityDescriptor::deserialize(&wide) {
-        Ok(sd) => options.security_descriptor(sd),
-        Err(e) => {
-            tracing::warn!("could not set pipe security descriptor: {e}");
-            options
-        }
-    }
+    let wide = U16CString::from_str(SDDL).map_err(io::Error::other)?;
+    let descriptor = SecurityDescriptor::deserialize(&wide)?;
+    Ok(options.security_descriptor(descriptor))
 }
 
 /// Listen on `name` and dispatch each connection's request to `handler`, generic
@@ -117,7 +109,7 @@ where
 {
     let options = ListenerOptions::new().name(name);
     #[cfg(windows)]
-    let options = with_pipe_security(options);
+    let options = with_pipe_security(options)?;
     let listener = options.create_tokio()?;
     loop {
         let conn = match listener.accept().await {
