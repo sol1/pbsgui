@@ -176,7 +176,7 @@ pub fn cli_add_agent(name: &str) -> anyhow::Result<()> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         anyhow::bail!("agent names are ascii letters, digits, and dashes");
     }
-    config::ensure_dirs();
+    config::ensure_dirs()?;
     // Materialize the certificate now so the fingerprint can be printed.
     let tls = super::tls::server_tls(&tls_dir())?;
     let mut file = load_server_file().unwrap_or(ServerFile {
@@ -207,7 +207,7 @@ pub fn cli_add_agent(name: &str) -> anyhow::Result<()> {
 
 /// CLI `relay join` (run on the SQL HOST): store how to reach the proxy.
 pub fn cli_join(proxy: &str, fingerprint: &str, name: &str, token: &str) -> anyhow::Result<()> {
-    config::ensure_dirs();
+    config::ensure_dirs()?;
     let file = AgentFile {
         proxy_addr: proxy.to_string(),
         proxy_fingerprint: fingerprint.to_string(),

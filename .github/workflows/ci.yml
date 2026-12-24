@@ -67,6 +67,8 @@ jobs:
           "PBSGUI_VERSION=$ver"        | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PBSGUI_BUILD=$ver ($short)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           '{"version":"' + $ver + '"}' | Out-File -FilePath build-version.json -Encoding ascii
+      - name: Verify native configuration ownership and junction rejection
+        run: cargo test --locked -p pbsgui-core config::security_tests -- --include-ignored
       - name: Build engine
         run: cargo build --locked -p pbsgui-engine --release
       - name: Stage engine as a Tauri sidecar
