@@ -16,7 +16,7 @@ pub fn fingerprint(sources: &[String], excludes: &[String]) -> anyhow::Result<[u
         .filter_map(|e| Pattern::new(e).ok())
         .collect();
 
-    let mut items: Vec<(String, u64, i64)> = Vec::new();
+    let mut items: Vec<(String, u64, u128)> = Vec::new();
     for source in sources {
         let root = Path::new(source);
         if root.is_dir() {
@@ -31,13 +31,13 @@ pub fn fingerprint(sources: &[String], excludes: &[String]) -> anyhow::Result<[u
                     items.push((
                         path.to_string_lossy().replace('\\', "/"),
                         md.len(),
-                        mtime_secs(&md),
+                        mtime_nanos(&md),
                     ));
                 }
             }
         } else if root.is_file() && !excluded(root, &patterns) {
             let md = std::fs::metadata(root)?;
-            items.push((source.clone(), md.len(), mtime_secs(&md)));
+            items.push((source.clone(), md.len(), mtime_nanos(&md)));
         }
     }
     items.sort();
@@ -72,10 +72,83 @@ fn state_path(job_id: &str) -> PathBuf {
     config_dir().join("state").join(format!("{job_id}.fp"))
 }
 
-fn mtime_secs(md: &std::fs::Metadata) -> i64 {
+fn mtime_nanos(md: &std::fs::Metadata) -> u128 {
     md.modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
+        .map(|d| d.as_nanos())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{File, FileTimes};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    fn set_modified(path: &Path, nanos: u32) {
+        let time = UNIX_EPOCH + Duration::new(1_700_000_000, nanos);
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(time))
+            .unwrap();
+    }
+
+    fn rapid_same_size_edit_is_detected(directory_source: bool) {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("data.txt");
+        std::fs::write(&path, b"first").unwrap();
+        set_modified(&path, 100_000_000);
+        let source = if directory_source {
+            fixture.path()
+        } else {
+            &path
+        };
+        let sources = vec![source.to_string_lossy().into_owned()];
+        let before = fingerprint(&sources, &[]).unwrap();
+        let before_metadata = std::fs::metadata(&path).unwrap();
+        std::fs::write(&path, b"other").unwrap();
+        set_modified(&path, 900_000_000);
+        let after_metadata = std::fs::metadata(&path).unwrap();
+        let before_time = before_metadata
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap();
+        let after_time = after_metadata
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(before_metadata.len(), after_metadata.len());
+        assert_eq!(before_time.as_secs(), after_time.as_secs());
+        assert_ne!(before_time.subsec_nanos(), after_time.subsec_nanos());
+        assert_ne!(before, fingerprint(&sources, &[]).unwrap());
+    }
+
+    #[test]
+    fn rapid_same_size_file_edit_is_detected() {
+        rapid_same_size_edit_is_detected(false);
+    }
+
+    #[test]
+    fn rapid_same_size_directory_edit_is_detected() {
+        rapid_same_size_edit_is_detected(true);
+    }
+
+    #[test]
+    fn unchanged_metadata_and_excluded_edits_preserve_the_fingerprint() {
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().to_string_lossy().into_owned();
+        let sources = vec![source];
+        let path = fixture.path().join("data.txt");
+        std::fs::write(&path, b"first").unwrap();
+        let before = fingerprint(&sources, &[]).unwrap();
+        assert_eq!(before, fingerprint(&sources, &[]).unwrap());
+        std::fs::write(fixture.path().join("ignored.tmp"), b"ignored").unwrap();
+        let excludes = vec!["*.tmp".into()];
+        assert_eq!(before, fingerprint(&sources, &excludes).unwrap());
+    }
 }
