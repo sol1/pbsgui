@@ -114,6 +114,10 @@ Everything since v0.2.0, including what shipped in the 0.3.0 release candidates.
 ### Fixes
 
 - A PBS server entered as a bracketed IPv6 address now connects.
+- Schedules survive daylight-saving transitions that are not a whole hour. A
+  scheduled time that falls in the gap moves forward by the actual size of the
+  gap (Lord Howe Island's is 30 minutes), and a run on a skipped civil day is
+  no longer dropped.
 - **A file edited within the same second as the previous backup is no longer
   skipped.** Change detection compares modification times at nanosecond
   precision. Because the stored fingerprint changed, the first file backup after
