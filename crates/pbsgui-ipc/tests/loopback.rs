@@ -12,10 +12,13 @@ async fn demo_handler(request: Request, mut responder: Responder) {
         }
         Request::CheckUpdates {
             include_prereleases,
+            channel,
         } => {
             let _ = responder
                 .send(&Reply::UpdateCheck {
                     check: pbsgui_ipc::UpdateCheck {
+                        channel: channel.unwrap_or_default(),
+                        source_switch: false,
                         installed_version: "0.3.0".into(),
                         include_prereleases,
                         available: Some(pbsgui_ipc::AvailableRelease {
@@ -23,6 +26,13 @@ async fn demo_handler(request: Request, mut responder: Responder) {
                             url: "https://github.com/sol1/pbsgui/releases/tag/v0.4.0".into(),
                         }),
                     },
+                })
+                .await;
+        }
+        Request::GetReleaseChannel | Request::SaveReleaseChannel { .. } => {
+            let _ = responder
+                .send(&Reply::ReleaseChannel {
+                    channel: pbsgui_ipc::ReleaseChannel::Cs,
                 })
                 .await;
         }
@@ -307,6 +317,7 @@ async fn release_check_returns_one_terminal_reply() {
             &base,
             Request::CheckUpdates {
                 include_prereleases: true,
+                channel: Some(pbsgui_ipc::ReleaseChannel::Cs),
             },
         ),
     )
@@ -319,6 +330,7 @@ async fn release_check_returns_one_terminal_reply() {
     };
     assert_eq!(check.installed_version, "0.3.0");
     assert!(check.include_prereleases);
+    assert_eq!(check.channel, pbsgui_ipc::ReleaseChannel::Cs);
     assert_eq!(check.available.as_ref().unwrap().version, "0.4.0");
     server.abort();
 }

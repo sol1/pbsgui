@@ -551,7 +551,43 @@ impl std::fmt::Debug for DestCredentials {
     }
 }
 
-/// A newer release from the original repository, without installer assets.
+/// The two supported release sources. Repository URLs are never user input.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseChannel {
+    #[default]
+    #[serde(alias = "sol1/pbsgui")]
+    Original,
+    #[serde(
+        alias = "Cormier-Solutions-LLC/pbsgui",
+        alias = "cormier-solutions-llc/pbsgui",
+        alias = "cormierconsulting/pbsgui"
+    )]
+    Cs,
+}
+
+impl ReleaseChannel {
+    pub fn repository(self) -> &'static str {
+        match self {
+            Self::Original => "sol1/pbsgui",
+            Self::Cs => "Cormier-Solutions-LLC/pbsgui",
+        }
+    }
+
+    /// Established CS tag convention, including the older cormier-core tags.
+    /// Callers validate the complete semantic version before using this helper.
+    pub fn from_prerelease(prerelease: &str) -> Self {
+        if prerelease.split('.').any(|part| {
+            part.eq_ignore_ascii_case("cs") || part.eq_ignore_ascii_case("cormier-core")
+        }) {
+            Self::Cs
+        } else {
+            Self::Original
+        }
+    }
+}
+
+/// A release from the selected repository, without installer assets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvailableRelease {
     pub version: String,
@@ -561,6 +597,11 @@ pub struct AvailableRelease {
 /// Result of an explicit, read-only engine release check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateCheck {
+    #[serde(default)]
+    pub channel: ReleaseChannel,
+    /// A manually selected source differs from the installed version's tag family.
+    #[serde(default)]
+    pub source_switch: bool,
     pub installed_version: String,
     pub include_prereleases: bool,
     pub available: Option<AvailableRelease>,
@@ -573,32 +614,52 @@ pub struct UpdateCheck {
 pub enum Request {
     /// Liveness check.
     Ping,
-    /// Check original-repository releases without downloading or installing.
+    /// Check selected-repository releases without downloading or installing.
     CheckUpdates {
         #[serde(default)]
         include_prereleases: bool,
+        /// None uses the saved channel; an explicit value previews without saving.
+        #[serde(default)]
+        channel: Option<ReleaseChannel>,
+    },
+    GetReleaseChannel,
+    SaveReleaseChannel {
+        channel: ReleaseChannel,
     },
     /// List all saved jobs (without secrets).
     ListJobs,
     /// Create or update a job (matched by id). Secrets live with the connections
     /// the job references, not the job.
-    SaveJob { job: Job },
+    SaveJob {
+        job: Job,
+    },
     /// Delete a job.
-    DeleteJob { id: String },
+    DeleteJob {
+        id: String,
+    },
     /// Run a saved job now; the engine streams progress until it finishes.
-    RunJob { id: String },
+    RunJob {
+        id: String,
+    },
     /// Cancel the in-flight run for a job, if one is running (best-effort): the
     /// PBS upload is dropped without finishing (so the partial snapshot is
     /// discarded) and a SQL VDI backup is aborted. A no-op if nothing is running.
-    CancelJob { id: String },
+    CancelJob {
+        id: String,
+    },
     /// List the jobs with a run currently in progress in the engine (started
     /// manually or by the scheduler), each with its latest progress. Lets a
     /// freshly opened GUI show a backup that is still running in the background.
     ListRunning,
     /// List snapshots for a job's backup group, by date/time.
-    ListSnapshots { job_id: String },
+    ListSnapshots {
+        job_id: String,
+    },
     /// List the files inside a snapshot's archive.
-    ListFiles { job_id: String, backup_time: i64 },
+    ListFiles {
+        job_id: String,
+        backup_time: i64,
+    },
     /// Restore a snapshot to `destination`. `files` is `None` for a full restore,
     /// or the selected paths for a partial restore. Streams progress.
     Restore {
@@ -650,10 +711,16 @@ pub enum Request {
         connection_id: Option<String>,
     },
     /// List the PBS snapshots for one database of a SQL backup job, by date/time.
-    ListSqlSnapshots { job_id: String, database: String },
+    ListSqlSnapshots {
+        job_id: String,
+        database: String,
+    },
     /// Report the restore options for one database: the full restore points and,
     /// for a point-in-time job, the earliest/latest restorable instant.
-    GetSqlRestoreWindow { job_id: String, database: String },
+    GetSqlRestoreWindow {
+        job_id: String,
+        database: String,
+    },
     /// Restore a SQL database via VDI to `target_database` (the original name or a
     /// new one), at the given restore `point` (a full snapshot, or a moment in
     /// time replayed from a full plus its log chain). Streams progress.
@@ -696,7 +763,9 @@ pub enum Request {
         secret: Option<String>,
     },
     /// Delete a SQL connection and its stored secret.
-    DeleteSqlConnection { id: String },
+    DeleteSqlConnection {
+        id: String,
+    },
 
     /// List saved PBS servers (without secrets).
     ListPbsServers,
@@ -708,7 +777,9 @@ pub enum Request {
         secret: Option<String>,
     },
     /// Delete a PBS server and its stored secret.
-    DeletePbsServer { id: String },
+    DeletePbsServer {
+        id: String,
+    },
     /// Validate a PBS server: reachability, the pinned TLS fingerprint, that the
     /// token authenticates, and that it holds `Datastore.Backup` on the datastore
     /// (and namespace). `secret` is the typed token secret; `None` uses the stored
@@ -722,16 +793,25 @@ pub enum Request {
     /// Generate a fresh random encryption key for a job and store it under
     /// `enc:<job_id>`. Replies with the key (for the user to copy to a password
     /// manager) and its fingerprint. Fails if a key already exists.
-    GenerateEncryptionKey { job_id: String },
+    GenerateEncryptionKey {
+        job_id: String,
+    },
     /// Import an existing base64 encryption key for a job (to reuse one key
     /// across jobs or machines), storing it under `enc:<job_id>`. Replies with
     /// the key and fingerprint.
-    ImportEncryptionKey { job_id: String, key: String },
+    ImportEncryptionKey {
+        job_id: String,
+        key: String,
+    },
     /// Reveal a job's stored encryption key (to copy it again), or report that
     /// none is stored.
-    GetEncryptionKey { job_id: String },
+    GetEncryptionKey {
+        job_id: String,
+    },
     /// Delete a job's stored encryption key.
-    ClearEncryptionKey { job_id: String },
+    ClearEncryptionKey {
+        job_id: String,
+    },
 
     /// Get the global notification settings (without secrets; flags report which
     /// secrets are stored).
@@ -747,12 +827,16 @@ pub enum Request {
     },
     /// Send a test notification through one channel, using the saved settings and
     /// secrets, and report the outcome.
-    TestNotification { channel: NotifyChannel },
+    TestNotification {
+        channel: NotifyChannel,
+    },
 
     /// Get the Prometheus metrics exporter settings.
     GetMetrics,
     /// Save the metrics settings and (re)start or stop the exporter accordingly.
-    SaveMetrics { settings: MetricsSettings },
+    SaveMetrics {
+        settings: MetricsSettings,
+    },
 
     /// List the relay agents configured on this machine (the proxy role) and
     /// whether each is currently connected. Empty when this install is not a
@@ -764,35 +848,62 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
+    ReleaseChannel {
+        channel: ReleaseChannel,
+    },
     /// Terminal reply to [`Request::CheckUpdates`].
-    UpdateCheck { check: UpdateCheck },
+    UpdateCheck {
+        check: UpdateCheck,
+    },
     /// Reply to [`Request::Ping`].
     Pong,
     /// Reply to [`Request::ListJobs`].
-    Jobs { jobs: Vec<Job> },
+    Jobs {
+        jobs: Vec<Job>,
+    },
     /// Reply to [`Request::SaveJob`].
-    Saved { id: String },
+    Saved {
+        id: String,
+    },
     /// Reply to [`Request::DeleteJob`].
     Deleted,
     /// Reply to [`Request::ListSnapshots`].
-    Snapshots { snapshots: Vec<SnapshotInfo> },
+    Snapshots {
+        snapshots: Vec<SnapshotInfo>,
+    },
     /// Reply to [`Request::ListFiles`].
-    Files { files: Vec<FileInfo> },
+    Files {
+        files: Vec<FileInfo>,
+    },
     /// Reply to [`Request::DiscoverSql`].
-    SqlInstances { instances: Vec<SqlInstance> },
+    SqlInstances {
+        instances: Vec<SqlInstance>,
+    },
     /// Reply to [`Request::ProbeSql`].
-    SqlProbe { probe: SqlProbe },
+    SqlProbe {
+        probe: SqlProbe,
+    },
     /// Reply to [`Request::CheckSql`].
-    SqlChecks { checks: Vec<SqlCheck> },
+    SqlChecks {
+        checks: Vec<SqlCheck>,
+    },
     /// Reply to [`Request::GetSqlRestoreWindow`].
-    SqlRestoreWindow { window: SqlRestoreWindow },
+    SqlRestoreWindow {
+        window: SqlRestoreWindow,
+    },
     /// Reply to [`Request::ListSqlConnections`].
-    SqlConnections { connections: Vec<SqlConnection> },
+    SqlConnections {
+        connections: Vec<SqlConnection>,
+    },
     /// Reply to [`Request::ListPbsServers`].
-    PbsServers { servers: Vec<PbsServer> },
+    PbsServers {
+        servers: Vec<PbsServer>,
+    },
     /// Reply to the encryption-key requests. `info` is `None` when the job has
     /// no stored key (a `GetEncryptionKey` miss, or after `ClearEncryptionKey`).
-    EncryptionKey { info: Option<EncryptionKeyInfo> },
+    EncryptionKey {
+        info: Option<EncryptionKeyInfo>,
+    },
     /// Reply to [`Request::GetNotifications`]. The flags report whether each
     /// secret is stored, so the UI can show "set" without revealing it.
     Notifications {
@@ -801,21 +912,39 @@ pub enum Reply {
         has_webhook_url: bool,
     },
     /// Reply to [`Request::GetMetrics`] / [`Request::SaveMetrics`].
-    Metrics { settings: MetricsSettings },
+    Metrics {
+        settings: MetricsSettings,
+    },
     /// Reply to [`Request::ListRelayAgents`].
-    RelayAgents { agents: Vec<RelayAgentInfo> },
+    RelayAgents {
+        agents: Vec<RelayAgentInfo>,
+    },
     /// Reply to [`Request::ListRunning`].
-    Running { jobs: Vec<RunningJob> },
+    Running {
+        jobs: Vec<RunningJob>,
+    },
     /// A job run was accepted; progress follows.
-    Accepted { job_id: String },
+    Accepted {
+        job_id: String,
+    },
     /// Progress update (0.0 to 1.0) with a status line.
-    Progress { fraction: f32, message: String },
+    Progress {
+        fraction: f32,
+        message: String,
+    },
     /// A line of log output.
-    Log { line: String },
+    Log {
+        line: String,
+    },
     /// Terminal: a job run finished.
-    Finished { success: bool, message: String },
+    Finished {
+        success: bool,
+        message: String,
+    },
     /// Terminal: the request failed.
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 impl Reply {
@@ -824,6 +953,7 @@ impl Reply {
         matches!(
             self,
             Reply::Pong
+                | Reply::ReleaseChannel { .. }
                 | Reply::UpdateCheck { .. }
                 | Reply::Jobs { .. }
                 | Reply::Saved { .. }
@@ -858,11 +988,14 @@ mod tests {
         assert_eq!(
             request,
             Request::CheckUpdates {
-                include_prereleases: false
+                include_prereleases: false,
+                channel: None,
             }
         );
         let reply = Reply::UpdateCheck {
             check: UpdateCheck {
+                channel: super::ReleaseChannel::Original,
+                source_switch: false,
                 installed_version: "0.3.0-rc.8".into(),
                 include_prereleases: true,
                 available: Some(AvailableRelease {
@@ -881,6 +1014,40 @@ mod tests {
             serde_json::to_string(&Request::Ping).unwrap(),
             r#"{"request":"ping"}"#
         );
+    }
+
+    #[test]
+    fn channel_commands_and_legacy_replies_are_compatible() {
+        use super::{ReleaseChannel, Reply, Request, UpdateCheck};
+        let request: Request = serde_json::from_str(
+            r#"{"request":"check_updates","channel":"cs","include_prereleases":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            request,
+            Request::CheckUpdates {
+                channel: Some(ReleaseChannel::Cs),
+                include_prereleases: true
+            }
+        );
+        let old: UpdateCheck = serde_json::from_str(
+            r#"{"installed_version":"0.3.0","include_prereleases":false,"available":null}"#,
+        )
+        .unwrap();
+        assert_eq!(old.channel, ReleaseChannel::Original);
+        assert!(!old.source_switch);
+        let reply = Reply::ReleaseChannel {
+            channel: ReleaseChannel::Cs,
+        };
+        assert!(reply.is_terminal());
+        assert_eq!(
+            serde_json::from_value::<Reply>(serde_json::to_value(&reply).unwrap()).unwrap(),
+            reply
+        );
+        assert!(serde_json::from_str::<Request>(
+            r#"{"request":"save_release_channel","channel":"evil/repo"}"#
+        )
+        .is_err());
     }
 
     /// The GUI builds these objects by hand, so pin the wire format.
