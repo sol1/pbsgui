@@ -16,12 +16,25 @@ use pbsgui_ipc::{
 use tauri::ipc::Channel;
 
 fn checked_release_url(url: &str) -> Result<&str, String> {
-    let tag = url
-        .strip_prefix("https://github.com/sol1/pbsgui/releases/tag/")
-        .filter(|tag| tag.len() <= 128)
-        .ok_or("unexpected release URL")?;
-    semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag))
+    let (channel, tag) = [
+        pbsgui_ipc::ReleaseChannel::Original,
+        pbsgui_ipc::ReleaseChannel::Cs,
+    ]
+    .into_iter()
+    .find_map(|channel| {
+        url.strip_prefix(&format!(
+            "https://github.com/{}/releases/tag/",
+            channel.repository()
+        ))
+        .map(|tag| (channel, tag))
+    })
+    .filter(|(_, tag)| tag.len() <= 128)
+    .ok_or("unexpected release URL")?;
+    let version = semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag))
         .map_err(|_| "unexpected release tag")?;
+    if channel != pbsgui_ipc::ReleaseChannel::from_prerelease(version.pre.as_str()) {
+        return Err("release tag does not match its repository".into());
+    }
     Ok(url)
 }
 
@@ -44,7 +57,17 @@ mod update_tests {
         assert!(
             checked_release_url("https://github.com/sol1/pbsgui/releases/tag/v0.3.0-rc.8").is_ok()
         );
+        assert!(checked_release_url(
+            "https://github.com/Cormier-Solutions-LLC/pbsgui/releases/tag/v0.4.0-cs.rc.9"
+        )
+        .is_ok());
+        assert!(checked_release_url(
+            "https://github.com/Cormier-Solutions-LLC/pbsgui/releases/tag/v0.4.0-cormier-core.5"
+        )
+        .is_ok());
         for bad in [
+            "https://github.com/sol1/pbsgui/releases/tag/v0.4.0-cs.rc.9",
+            "https://github.com/Cormier-Solutions-LLC/pbsgui/releases/tag/v0.4.0",
             "https://example.invalid/v1.0.0",
             "file:///C:/Windows/cmd.exe",
             "https://github.com/sol1/pbsgui/releases/tag/v1.0.0?x=1",
@@ -58,11 +81,15 @@ mod update_tests {
 
 /// Read-only discovery through the installed engine, using its build version.
 #[tauri::command]
-async fn check_updates(include_prereleases: bool) -> Result<pbsgui_ipc::UpdateCheck, String> {
+async fn check_updates(
+    include_prereleases: bool,
+    channel: Option<pbsgui_ipc::ReleaseChannel>,
+) -> Result<pbsgui_ipc::UpdateCheck, String> {
     let replies = tokio::time::timeout(
         std::time::Duration::from_secs(20),
         request_all(Request::CheckUpdates {
             include_prereleases,
+            channel,
         }),
     )
     .await
@@ -79,6 +106,31 @@ async fn check_updates(include_prereleases: bool) -> Result<pbsgui_ipc::UpdateCh
         .ok_or_else(|| {
             "engine did not return a release check; update the engine and desktop together".into()
         })
+}
+
+#[tauri::command]
+async fn get_release_channel() -> Result<pbsgui_ipc::ReleaseChannel, String> {
+    release_channel_reply(request_all(Request::GetReleaseChannel).await?)
+}
+
+#[tauri::command]
+async fn save_release_channel(
+    channel: pbsgui_ipc::ReleaseChannel,
+) -> Result<pbsgui_ipc::ReleaseChannel, String> {
+    release_channel_reply(request_all(Request::SaveReleaseChannel { channel }).await?)
+}
+
+fn release_channel_reply(replies: Vec<Reply>) -> Result<pbsgui_ipc::ReleaseChannel, String> {
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies
+        .into_iter()
+        .find_map(|reply| match reply {
+            Reply::ReleaseChannel { channel } => Some(channel),
+            _ => None,
+        })
+        .ok_or_else(|| "engine did not return release channel settings".into())
 }
 
 /// Check the engine/service is reachable (used by the Test button).
@@ -804,6 +856,8 @@ pub fn run() {
         engine_status,
         build_info,
         check_updates,
+        get_release_channel,
+        save_release_channel,
         open_release_page,
         list_jobs,
         save_job,

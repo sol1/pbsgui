@@ -1,13 +1,15 @@
-//! Explicit, read-only release checks against the original repository.
+//! Explicit release checks against a selected, allowlisted repository.
+
+pub(crate) mod preferences;
 
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use pbsgui_ipc::{AvailableRelease, UpdateCheck};
+use pbsgui_ipc::{AvailableRelease, ReleaseChannel, UpdateCheck};
 use semver::Version;
 use serde::Deserialize;
 
-const RELEASES_API: &str = "https://api.github.com/repos/sol1/pbsgui/releases?per_page=100";
+#[cfg(test)]
 const RELEASES_PAGE: &str = "https://github.com/sol1/pbsgui/releases/tag/";
 const MAX_BODY: usize = 2 * 1024 * 1024;
 
@@ -19,7 +21,14 @@ struct Release {
 }
 
 /// This check never reads job settings, changes configuration or fetches assets.
-pub async fn check(include_prereleases: bool) -> Result<UpdateCheck> {
+pub async fn check(
+    include_prereleases: bool,
+    channel: Option<ReleaseChannel>,
+) -> Result<UpdateCheck> {
+    let channel = match channel {
+        Some(channel) => channel,
+        None => preferences::load()?,
+    };
     let installed = installed_version(
         option_env!("PBSGUI_BUILD"),
         option_env!("PBSGUI_VERSION"),
@@ -31,7 +40,11 @@ pub async fn check(include_prereleases: bool) -> Result<UpdateCheck> {
         .timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    fetch(&client, RELEASES_API, &installed, include_prereleases).await
+    let endpoint = format!(
+        "https://api.github.com/repos/{}/releases?per_page=100",
+        channel.repository()
+    );
+    fetch_from_channel(&client, &endpoint, &installed, include_prereleases, channel).await
 }
 
 fn installed_version(
@@ -52,11 +65,12 @@ fn installed_version(
     .context("engine build has no semantic version")
 }
 
-async fn fetch(
+async fn fetch_from_channel(
     client: &reqwest::Client,
     endpoint: &str,
     installed: &Version,
     include_prereleases: bool,
+    channel: ReleaseChannel,
 ) -> Result<UpdateCheck> {
     let mut response = client
         .get(endpoint)
@@ -81,14 +95,16 @@ async fn fetch(
         }
         body.extend_from_slice(&chunk);
     }
-    select_release(&body, installed, include_prereleases)
+    select_from_channel(&body, installed, include_prereleases, channel)
 }
 
-fn select_release(
+fn select_from_channel(
     body: &[u8],
     installed: &Version,
     include_prereleases: bool,
+    channel: ReleaseChannel,
 ) -> Result<UpdateCheck> {
+    let source_switch = channel != ReleaseChannel::from_prerelease(installed.pre.as_str());
     let releases: Vec<Release> =
         serde_json::from_slice(body).context("GitHub returned an invalid release list")?;
     let mut newest: Option<(Version, String)> = None;
@@ -100,8 +116,9 @@ fn select_release(
         let Ok(version) = Version::parse(tag.strip_prefix('v').unwrap_or(tag)) else {
             continue;
         };
-        if (!include_prereleases && (release.prerelease || !version.pre.is_empty()))
-            || !version.cmp_precedence(installed).is_gt()
+        if channel != ReleaseChannel::from_prerelease(version.pre.as_str())
+            || (!include_prereleases && (release.prerelease || !version.pre.is_empty()))
+            || (!source_switch && !version.cmp_precedence(installed).is_gt())
         {
             continue;
         }
@@ -113,14 +130,41 @@ fn select_release(
         }
     }
     Ok(UpdateCheck {
+        channel,
+        source_switch,
         installed_version: installed.to_string(),
         include_prereleases,
         available: newest.map(|(version, tag)| AvailableRelease {
             version: version.to_string(),
             // Never use an arbitrary html_url supplied by the remote response.
-            url: format!("{RELEASES_PAGE}{tag}"),
+            url: format!(
+                "https://github.com/{}/releases/tag/{tag}",
+                channel.repository()
+            ),
         }),
     })
+}
+
+#[cfg(test)]
+async fn fetch(
+    client: &reqwest::Client,
+    endpoint: &str,
+    installed: &Version,
+    prereleases: bool,
+) -> Result<UpdateCheck> {
+    fetch_from_channel(
+        client,
+        endpoint,
+        installed,
+        prereleases,
+        ReleaseChannel::Original,
+    )
+    .await
+}
+
+#[cfg(test)]
+fn select_release(body: &[u8], installed: &Version, prereleases: bool) -> Result<UpdateCheck> {
+    select_from_channel(body, installed, prereleases, ReleaseChannel::Original)
 }
 
 #[cfg(test)]
@@ -260,6 +304,55 @@ mod tests {
         assert!(select(serde_json::json!([]), "0.0.1", false)
             .available
             .is_none());
+    }
+
+    #[test]
+    fn sources_are_isolated_and_channel_changes_can_offer_lower_numbered_releases() {
+        let payload = serde_json::to_vec(&serde_json::json!([
+            release("v0.4.0-cs.rc.12"),
+            release("v0.4.0-cormier-core.5"),
+            release("v0.3.0"),
+            release("v99.0.0")
+        ]))
+        .unwrap();
+        let installed = Version::parse("0.4.0-cs.rc.13").unwrap();
+        let original =
+            select_from_channel(&payload, &installed, true, ReleaseChannel::Original).unwrap();
+        assert!(original.source_switch);
+        assert_eq!(original.available.unwrap().version, "99.0.0");
+        let cs = select_from_channel(&payload, &Version::new(0, 4, 0), true, ReleaseChannel::Cs)
+            .unwrap();
+        assert!(cs.source_switch);
+        assert_eq!(
+            cs.available.unwrap().url,
+            "https://github.com/Cormier-Solutions-LLC/pbsgui/releases/tag/v0.4.0-cs.rc.12"
+        );
+        let same = select_from_channel(&payload, &installed, true, ReleaseChannel::Cs).unwrap();
+        assert!(!same.source_switch);
+        assert!(same.available.is_none());
+        let lower = select_from_channel(
+            &serde_json::to_vec(&serde_json::json!([release("v0.3.0")])).unwrap(),
+            &installed,
+            false,
+            ReleaseChannel::Original,
+        )
+        .unwrap();
+        assert_eq!(lower.available.unwrap().version, "0.3.0");
+        assert!(
+            select_from_channel(&payload, &installed, false, ReleaseChannel::Cs)
+                .unwrap()
+                .available
+                .is_none()
+        );
+        assert!(select_from_channel(
+            &serde_json::to_vec(&serde_json::json!([release("v0.4.0")])).unwrap(),
+            &installed,
+            true,
+            ReleaseChannel::Cs
+        )
+        .unwrap()
+        .available
+        .is_none());
     }
 
     async fn fixture(response: Vec<u8>, delay: Duration) -> (String, tokio::task::JoinHandle<()>) {

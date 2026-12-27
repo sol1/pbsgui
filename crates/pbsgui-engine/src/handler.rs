@@ -36,9 +36,29 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
 
         Request::CheckUpdates {
             include_prereleases,
+            channel,
         } => {
-            let reply = match crate::updates::check(include_prereleases).await {
+            let reply = match crate::updates::check(include_prereleases, channel).await {
                 Ok(check) => Reply::UpdateCheck { check },
+                Err(e) => Reply::Error {
+                    message: format!("{e:#}"),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
+
+        Request::GetReleaseChannel => {
+            let reply = match crate::updates::preferences::load() {
+                Ok(channel) => Reply::ReleaseChannel { channel },
+                Err(e) => Reply::Error {
+                    message: format!("{e:#}"),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
+        Request::SaveReleaseChannel { channel } => {
+            let reply = match crate::updates::preferences::save(channel) {
+                Ok(()) => Reply::ReleaseChannel { channel },
                 Err(e) => Reply::Error {
                     message: format!("{e:#}"),
                 },

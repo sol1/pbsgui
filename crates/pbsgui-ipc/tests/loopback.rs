@@ -12,19 +12,40 @@ async fn demo_handler(request: Request, mut responder: Responder) {
         }
         Request::CheckUpdates {
             include_prereleases,
+            channel,
         } => {
+            let channel = channel.unwrap_or_default();
+            let tag = match channel {
+                pbsgui_ipc::ReleaseChannel::Original => "v0.4.0",
+                pbsgui_ipc::ReleaseChannel::Cs => "v0.4.0-cs.rc.9",
+            };
             let _ = responder
                 .send(&Reply::UpdateCheck {
                     check: pbsgui_ipc::UpdateCheck {
+                        channel,
+                        source_switch: channel == pbsgui_ipc::ReleaseChannel::Cs,
                         installed_version: "0.3.0".into(),
                         include_prereleases,
                         available: Some(pbsgui_ipc::AvailableRelease {
-                            version: "0.4.0".into(),
-                            url: "https://github.com/sol1/pbsgui/releases/tag/v0.4.0".into(),
+                            version: tag.trim_start_matches('v').into(),
+                            url: format!(
+                                "https://github.com/{}/releases/tag/{tag}",
+                                channel.repository()
+                            ),
                         }),
                     },
                 })
                 .await;
+        }
+        Request::GetReleaseChannel => {
+            let _ = responder
+                .send(&Reply::ReleaseChannel {
+                    channel: pbsgui_ipc::ReleaseChannel::Cs,
+                })
+                .await;
+        }
+        Request::SaveReleaseChannel { channel } => {
+            let _ = responder.send(&Reply::ReleaseChannel { channel }).await;
         }
         Request::ListJobs => {
             let _ = responder.send(&Reply::Jobs { jobs: vec![] }).await;
@@ -307,6 +328,7 @@ async fn release_check_returns_one_terminal_reply() {
             &base,
             Request::CheckUpdates {
                 include_prereleases: true,
+                channel: Some(pbsgui_ipc::ReleaseChannel::Cs),
             },
         ),
     )
@@ -319,6 +341,8 @@ async fn release_check_returns_one_terminal_reply() {
     };
     assert_eq!(check.installed_version, "0.3.0");
     assert!(check.include_prereleases);
-    assert_eq!(check.available.as_ref().unwrap().version, "0.4.0");
+    assert_eq!(check.channel, pbsgui_ipc::ReleaseChannel::Cs);
+    assert!(check.source_switch);
+    assert_eq!(check.available.as_ref().unwrap().version, "0.4.0-cs.rc.9");
     server.abort();
 }

@@ -589,7 +589,15 @@
 
     <dialog id="updates-dialog" class="modal updates-dialog" aria-labelledby="updates-title">
       <h2 id="updates-title">Check for updates</h2>
-      <p class="help muted">Checks releases from sol1/pbsgui. Nothing is downloaded or installed.</p>
+      <p class="help muted">Preview releases from the selected channel. Nothing is downloaded or installed.</p>
+      <label>Release channel
+        <select id="updates-channel" disabled>
+          <option value="original">Original (sol1/pbsgui)</option>
+          <option value="cs">CS (Cormier-Solutions-LLC/pbsgui)</option>
+        </select>
+      </label>
+      <p class="help muted">Check now previews your selection. Save channel remembers it for next time.
+        CS builds normally require Include prereleases. Changing channels can offer an equal or older version.</p>
       <label class="check">
         <input id="updates-prereleases" type="checkbox" /> Include prereleases
       </label>
@@ -597,7 +605,8 @@
       <p id="updates-result" role="status" aria-live="polite">Ready to check GitHub.</p>
       <p><a id="updates-release" class="hidden" target="_blank" rel="noopener noreferrer">View release on GitHub</a></p>
       <div class="actions">
-        <button id="updates-check" class="primary" type="button">Check now</button>
+        <button id="updates-check" class="primary" type="button" disabled>Check now</button>
+        <button id="updates-save-channel" type="button" disabled>Save channel</button>
         <button id="updates-close" type="button">Close</button>
       </div>
     </dialog>
