@@ -36,6 +36,16 @@ from validated version tags. Remote release descriptions and arbitrary URLs are
 not rendered. This first step has no release-channel selection, installer assets,
 installation or automatic update policy.
 
+## Proxies and firewalls
+
+There is no proxy setting. The service makes the request itself, so it needs
+direct outbound HTTPS from the server to `api.github.com` and nothing else; the
+release page opens in the operator's own browser. Windows proxy settings are not
+used. Behind a proxy the check fails with "could not contact GitHub"; in that
+case check the [releases page](https://github.com/sol1/pbsgui/releases) by hand
+and install the newer release as described in
+[DEPLOYMENT.md](DEPLOYMENT.md#upgrades).
+
 ## Developer checks
 
 ```text

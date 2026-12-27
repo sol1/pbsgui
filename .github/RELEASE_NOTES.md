@@ -132,6 +132,12 @@ Everything since v0.2.0, including what shipped in the 0.3.0 release candidates.
   anything then replaced the real configuration. pbsgui now leaves the files
   untouched, refuses changes, and shows an error explaining the cause and how to
   recover (set the service back to Local System).
+- **Check for updates from the desktop.** A Check for updates button asks the
+  engine to look up newer releases on GitHub and links to the release page.
+  Nothing is downloaded or installed, and nothing runs at startup. The service
+  needs direct outbound HTTPS to `api.github.com` for this; there is no proxy
+  setting yet, so a site behind a proxy sees "could not contact GitHub" and
+  updates by hand from the releases page.
 
 ## Upgrading
 
