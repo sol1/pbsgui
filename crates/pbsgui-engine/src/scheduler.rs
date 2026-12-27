@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{Datelike, Days, Local, NaiveDate, TimeZone};
+use chrono::{Datelike, Days, Local, NaiveDate, Offset, TimeZone};
 use pbsgui_ipc::{Job, JobSource, Reply, Schedule, SqlProtection};
 use tokio::sync::mpsc;
 
@@ -214,17 +214,47 @@ fn days_in_month(date: NaiveDate) -> u32 {
         .unwrap_or(28)
 }
 
-/// Unix time of `date` at local HH:MM. In a DST gap (the time does not exist
-/// that day) the occurrence moves to the end of the gap.
+/// Resolve a local scheduled time using the earlier instant of a repeated time.
+/// Move a missing time forward by the actual gap between the adjacent offsets.
 fn local_unix(date: NaiveDate, hour: u8, minute: u8) -> Option<i64> {
+    local_unix_in(&Local, date, hour, minute)
+}
+
+fn local_unix_in<T: TimeZone>(zone: &T, date: NaiveDate, hour: u8, minute: u8) -> Option<i64> {
     let naive = date.and_hms_opt(u32::from(hour), u32::from(minute), 0)?;
-    match Local.from_local_datetime(&naive) {
+    match zone.from_local_datetime(&naive) {
         chrono::LocalResult::Single(t) => Some(t.timestamp()),
         chrono::LocalResult::Ambiguous(first, _) => Some(first.timestamp()),
         chrono::LocalResult::None => {
-            let later = naive + chrono::Duration::hours(1);
-            Local
-                .from_local_datetime(&later)
+            // A gap may be thirty minutes or an entire civil day, rather than
+            // one hour. Find the offsets on either side without changing the
+            // process time zone. The bounded search also covers date-line jumps.
+            let mut before = None;
+            let mut after = None;
+            for minutes in 1..=48 * 60 {
+                let distance = chrono::Duration::minutes(minutes);
+                if before.is_none() {
+                    before = zone
+                        .from_local_datetime(&naive.checked_sub_signed(distance)?)
+                        .earliest()
+                        .map(|t| t.offset().fix().local_minus_utc());
+                }
+                if after.is_none() {
+                    after = zone
+                        .from_local_datetime(&naive.checked_add_signed(distance)?)
+                        .earliest()
+                        .map(|t| t.offset().fix().local_minus_utc());
+                }
+                if before.is_some() && after.is_some() {
+                    break;
+                }
+            }
+            let gap = after?.checked_sub(before?)?;
+            if gap <= 0 {
+                return None;
+            }
+            let shifted = naive.checked_add_signed(chrono::Duration::seconds(i64::from(gap)))?;
+            zone.from_local_datetime(&shifted)
                 .earliest()
                 .map(|t| t.timestamp())
         }
@@ -290,6 +320,62 @@ pub fn validate_job(job: &Job) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn utc(value: &str) -> i64 {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .timestamp()
+    }
+
+    #[test]
+    fn hour_gap_and_repeated_time_have_compatible_resolution() {
+        let zone = chrono_tz::America::New_York;
+        assert_eq!(
+            local_unix_in(&zone, NaiveDate::from_ymd_opt(2026, 3, 8).unwrap(), 2, 30),
+            Some(utc("2026-03-08T07:30:00Z"))
+        );
+        assert_eq!(
+            local_unix_in(&zone, NaiveDate::from_ymd_opt(2026, 11, 1).unwrap(), 1, 30),
+            Some(utc("2026-11-01T05:30:00Z"))
+        );
+    }
+
+    #[test]
+    fn half_hour_gap_uses_the_actual_offset_change() {
+        assert_eq!(
+            local_unix_in(
+                &chrono_tz::Australia::Lord_Howe,
+                NaiveDate::from_ymd_opt(2026, 10, 4).unwrap(),
+                2,
+                15
+            ),
+            Some(utc("2026-10-03T15:45:00Z"))
+        );
+    }
+
+    #[test]
+    fn skipped_civil_day_does_not_discard_the_occurrence() {
+        assert_eq!(
+            local_unix_in(
+                &chrono_tz::Pacific::Apia,
+                NaiveDate::from_ymd_opt(2011, 12, 30).unwrap(),
+                12,
+                0
+            ),
+            Some(utc("2011-12-30T22:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn ordinary_times_and_invalid_clocks_are_unchanged() {
+        let date = NaiveDate::from_ymd_opt(2028, 2, 29).unwrap();
+        assert_eq!(
+            local_unix_in(&chrono::Utc, date, 12, 0),
+            Some(utc("2028-02-29T12:00:00Z"))
+        );
+        assert!(local_unix_in(&chrono::Utc, date, 24, 0).is_none());
+        assert!(local_unix_in(&chrono::Utc, date, 12, 60).is_none());
+    }
 
     #[test]
     fn manual_is_never_due() {
