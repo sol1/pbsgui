@@ -98,6 +98,12 @@ Everything since v0.2.0, including what shipped in the 0.3.0 release candidates.
 - **The engine's control pipe fails closed.** If the pipe's security descriptor
   (SYSTEM and Administrators only) cannot be applied, the engine refuses to
   listen instead of falling back to the default descriptor.
+- **The configuration directory is secured before anything reads it, or the
+  engine does not start.** The folder under `%ProgramData%` and every file in
+  it are set to Administrators ownership with a SYSTEM and Administrators only
+  ACL on each start, junctions and symbolic links in its place are rejected,
+  and if that cannot be done the service stops with an error instead of
+  running with a folder an unprivileged account could write to.
 - **PBS API responses are bounded.** Metadata responses are capped at 8 MiB,
   connection fields with control characters are rejected, and the token secret
   never appears in an error message.
