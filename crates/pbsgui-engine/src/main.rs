@@ -110,7 +110,7 @@ async fn main() -> anyhow::Result<()> {
     apply_worker_limit();
     match Cli::parse().command {
         Command::Serve { socket } => {
-            config::ensure_dirs();
+            config::ensure_dirs()?;
             let store = Arc::new(JobStore::load());
             tracing::info!(socket, "engine serving IPC");
             run_engine(store, &socket).await
