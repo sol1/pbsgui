@@ -583,6 +583,26 @@
       </div>
     </div>
 
+    <footer class="updates-footer">
+      <button id="show-updates" type="button">Check for updates</button>
+    </footer>
+
+    <dialog id="updates-dialog" class="modal updates-dialog" aria-labelledby="updates-title">
+      <h2 id="updates-title">Check for updates</h2>
+      <p class="help muted">Checks releases from sol1/pbsgui. Nothing is downloaded or installed.</p>
+      <label class="check">
+        <input id="updates-prereleases" type="checkbox" /> Include prereleases
+      </label>
+      <p id="updates-installed">Installed engine version will appear after checking.</p>
+      <p id="updates-result" role="status" aria-live="polite">Ready to check GitHub.</p>
+      <p><a id="updates-release" class="hidden" target="_blank" rel="noopener noreferrer">View release on GitHub</a></p>
+      <div class="actions">
+        <button id="updates-check" class="primary" type="button">Check now</button>
+        <button id="updates-close" type="button">Close</button>
+      </div>
+    </dialog>
+
     <script src="main.js"></script>
+    <script src="updates.js"></script>
   </body>
 </html>

@@ -15,6 +15,72 @@ use pbsgui_ipc::{
 };
 use tauri::ipc::Channel;
 
+fn checked_release_url(url: &str) -> Result<&str, String> {
+    let tag = url
+        .strip_prefix("https://github.com/sol1/pbsgui/releases/tag/")
+        .filter(|tag| tag.len() <= 128)
+        .ok_or("unexpected release URL")?;
+    semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag))
+        .map_err(|_| "unexpected release tag")?;
+    Ok(url)
+}
+
+/// Open only an original-repository versioned release page in the system browser.
+#[tauri::command]
+async fn open_release_page(url: String) -> Result<(), String> {
+    checked_release_url(&url)?;
+    tokio::task::spawn_blocking(move || open::that_detached(url))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::checked_release_url;
+
+    #[test]
+    fn only_original_versioned_release_pages_can_be_opened() {
+        assert!(
+            checked_release_url("https://github.com/sol1/pbsgui/releases/tag/v0.3.0-rc.8").is_ok()
+        );
+        for bad in [
+            "https://example.invalid/v1.0.0",
+            "file:///C:/Windows/cmd.exe",
+            "https://github.com/sol1/pbsgui/releases/tag/v1.0.0?x=1",
+            "https://github.com/sol1/pbsgui/releases/tag/v1.0.0/../../bad",
+            "https://github.com/sol1/pbsgui/releases/tag/not-a-version",
+        ] {
+            assert!(checked_release_url(bad).is_err(), "accepted {bad}");
+        }
+    }
+}
+
+/// Read-only discovery through the installed engine, using its build version.
+#[tauri::command]
+async fn check_updates(include_prereleases: bool) -> Result<pbsgui_ipc::UpdateCheck, String> {
+    let replies = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        request_all(Request::CheckUpdates {
+            include_prereleases,
+        }),
+    )
+    .await
+    .map_err(|_| "release check timed out".to_string())??;
+    if let Some(error) = first_error(&replies) {
+        return Err(error);
+    }
+    replies
+        .into_iter()
+        .find_map(|reply| match reply {
+            Reply::UpdateCheck { check } => Some(check),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            "engine did not return a release check; update the engine and desktop together".into()
+        })
+}
+
 /// Check the engine/service is reachable (used by the Test button).
 #[tauri::command]
 async fn engine_ping() -> Result<String, String> {
@@ -737,6 +803,8 @@ pub fn run() {
         engine_ping,
         engine_status,
         build_info,
+        check_updates,
+        open_release_page,
         list_jobs,
         save_job,
         delete_job,

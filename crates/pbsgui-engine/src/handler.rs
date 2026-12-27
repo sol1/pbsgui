@@ -34,6 +34,18 @@ pub async fn handle(store: Arc<JobStore>, request: Request, mut responder: Respo
             let _ = responder.send(&Reply::Pong).await;
         }
 
+        Request::CheckUpdates {
+            include_prereleases,
+        } => {
+            let reply = match crate::updates::check(include_prereleases).await {
+                Ok(check) => Reply::UpdateCheck { check },
+                Err(e) => Reply::Error {
+                    message: format!("{e:#}"),
+                },
+            };
+            let _ = responder.send(&reply).await;
+        }
+
         Request::ListJobs => {
             let reply = match store.load_error() {
                 Some(e) => Reply::Error {

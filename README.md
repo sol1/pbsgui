@@ -110,6 +110,7 @@ administrator-only control socket. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.
 - [DEPLOYMENT.md](docs/DEPLOYMENT.md) - install and run in production.
 - [ALWAYS-ON.md](docs/ALWAYS-ON.md) - back up an Always On availability group.
 - [RELAY.md](docs/RELAY.md) - deploy relay mode (thin agent plus proxy).
+- [UPDATES.md](docs/UPDATES.md) - check for newer upstream releases from the desktop.
 - [STATUS.md](docs/STATUS.md) - what works, what is in progress, and planned.
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) - components, the SQL backup strategy, and the relay.
 - [DEVELOPERS.md](docs/DEVELOPERS.md) - build from source, run, and test.
