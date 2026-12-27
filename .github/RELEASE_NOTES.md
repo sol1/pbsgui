@@ -90,7 +90,8 @@ Everything since v0.2.0, including what shipped in the 0.3.0 release candidates.
 
 - **Dependency updates** close every advisory cargo audit reported, including
   SMTP command injection and STARTTLS response injection in the email
-  notifier's lettre crate, and fixes in h2, rustls, serde_json, and url.
+  notifier's lettre crate, fixes in h2, rustls, serde_json, and url, and the
+  random number generator used for NTLM sign-in to SQL Server.
 - **SQL Server connections use the Windows TLS stack (Schannel).** Behaviour is
   unchanged: the server's certificate is still accepted without validation, as
   SQL Server's default self-signed certificate requires.
@@ -107,6 +108,10 @@ Everything since v0.2.0, including what shipped in the 0.3.0 release candidates.
 ### Fixes
 
 - A PBS server entered as a bracketed IPv6 address now connects.
+- **A file edited within the same second as the previous backup is no longer
+  skipped.** Change detection compares modification times at nanosecond
+  precision. Because the stored fingerprint changed, the first file backup after
+  upgrading runs once even if nothing changed.
 
 ### Service and installer
 
