@@ -1201,6 +1201,22 @@ button.running {
   margin: 0 0 10px;
 }
 
+.updates-footer {
+  padding: 0 22px 22px;
+}
+
+.updates-dialog {
+  color: var(--text);
+}
+
+.updates-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.updates-dialog a {
+  color: var(--accent);
+}
+
 .modal textarea {
   width: 100%;
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;

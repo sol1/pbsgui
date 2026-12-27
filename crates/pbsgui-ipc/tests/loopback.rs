@@ -10,6 +10,22 @@ async fn demo_handler(request: Request, mut responder: Responder) {
         Request::Ping => {
             let _ = responder.send(&Reply::Pong).await;
         }
+        Request::CheckUpdates {
+            include_prereleases,
+        } => {
+            let _ = responder
+                .send(&Reply::UpdateCheck {
+                    check: pbsgui_ipc::UpdateCheck {
+                        installed_version: "0.3.0".into(),
+                        include_prereleases,
+                        available: Some(pbsgui_ipc::AvailableRelease {
+                            version: "0.4.0".into(),
+                            url: "https://github.com/sol1/pbsgui/releases/tag/v0.4.0".into(),
+                        }),
+                    },
+                })
+                .await;
+        }
         Request::ListJobs => {
             let _ = responder.send(&Reply::Jobs { jobs: vec![] }).await;
         }
@@ -278,4 +294,31 @@ async fn save_then_run_streams_progress() {
         run.last(),
         Some(Reply::Finished { success: true, .. })
     ));
+}
+
+#[tokio::test]
+async fn release_check_returns_one_terminal_reply() {
+    let base = format!("pbsgui-test-updates-{}", std::process::id());
+    let name = transport::socket_name(&base).unwrap();
+    let server = tokio::spawn(async move { transport::serve(name, demo_handler).await });
+    let replies = tokio::time::timeout(
+        Duration::from_secs(3),
+        collect(
+            &base,
+            Request::CheckUpdates {
+                include_prereleases: true,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replies.len(), 1);
+    assert!(replies[0].is_terminal());
+    let Reply::UpdateCheck { check } = &replies[0] else {
+        panic!("unexpected reply")
+    };
+    assert_eq!(check.installed_version, "0.3.0");
+    assert!(check.include_prereleases);
+    assert_eq!(check.available.as_ref().unwrap().version, "0.4.0");
+    server.abort();
 }

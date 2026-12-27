@@ -551,6 +551,21 @@ impl std::fmt::Debug for DestCredentials {
     }
 }
 
+/// A newer release from the original repository, without installer assets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AvailableRelease {
+    pub version: String,
+    pub url: String,
+}
+
+/// Result of an explicit, read-only engine release check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateCheck {
+    pub installed_version: String,
+    pub include_prereleases: bool,
+    pub available: Option<AvailableRelease>,
+}
+
 // These messages are sent once per connection, so the size is not a concern.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -558,6 +573,11 @@ impl std::fmt::Debug for DestCredentials {
 pub enum Request {
     /// Liveness check.
     Ping,
+    /// Check original-repository releases without downloading or installing.
+    CheckUpdates {
+        #[serde(default)]
+        include_prereleases: bool,
+    },
     /// List all saved jobs (without secrets).
     ListJobs,
     /// Create or update a job (matched by id). Secrets live with the connections
@@ -744,6 +764,8 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
+    /// Terminal reply to [`Request::CheckUpdates`].
+    UpdateCheck { check: UpdateCheck },
     /// Reply to [`Request::Ping`].
     Pong,
     /// Reply to [`Request::ListJobs`].
@@ -802,6 +824,7 @@ impl Reply {
         matches!(
             self,
             Reply::Pong
+                | Reply::UpdateCheck { .. }
                 | Reply::Jobs { .. }
                 | Reply::Saved { .. }
                 | Reply::Deleted
@@ -827,6 +850,38 @@ impl Reply {
 #[cfg(test)]
 mod tests {
     use super::Schedule;
+
+    #[test]
+    fn release_check_wire_format_is_terminal_and_defaults_to_stable() {
+        use super::{AvailableRelease, Reply, Request, UpdateCheck};
+        let request: Request = serde_json::from_str(r#"{"request":"check_updates"}"#).unwrap();
+        assert_eq!(
+            request,
+            Request::CheckUpdates {
+                include_prereleases: false
+            }
+        );
+        let reply = Reply::UpdateCheck {
+            check: UpdateCheck {
+                installed_version: "0.3.0-rc.8".into(),
+                include_prereleases: true,
+                available: Some(AvailableRelease {
+                    version: "0.3.0".into(),
+                    url: "https://github.com/sol1/pbsgui/releases/tag/v0.3.0".into(),
+                }),
+            },
+        };
+        let json = serde_json::to_value(&reply).unwrap();
+        assert_eq!(json["reply"], "update_check");
+        assert_eq!(json["check"]["installed_version"], "0.3.0-rc.8");
+        let decoded: Reply = serde_json::from_value(json).unwrap();
+        assert!(decoded.is_terminal());
+        assert_eq!(decoded, reply);
+        assert_eq!(
+            serde_json::to_string(&Request::Ping).unwrap(),
+            r#"{"request":"ping"}"#
+        );
+    }
 
     /// The GUI builds these objects by hand, so pin the wire format.
     #[test]

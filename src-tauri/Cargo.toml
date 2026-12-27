@@ -24,6 +24,8 @@ tracing.workspace = true
 tokio.workspace = true
 # Native file/folder picker (WinAPI on Windows, GTK on Linux for dev).
 rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+open = { version = "5", features = ["shellexecute-on-windows"] }
+semver = "1"
 
 [target.'cfg(windows)'.dependencies]
 # Tray icon enabled only on Windows (avoids the Linux appindicator build dep).
